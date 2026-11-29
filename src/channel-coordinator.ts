@@ -502,6 +502,7 @@ export function buildHandoffContent(ev: {
     ev.message_id != null ? `message_id="${ev.message_id}"` : '',
     ev.username ? `user="${neutralizeChannelTags(ev.username).replace(/"/g, '')}"` : '',
     ev.user_id != null ? `user_id="${ev.user_id}"` : '',
+    ev.meta?.forwarded === true ? 'forwarded="1"' : '',
     ts ? `ts="${ts}"` : '',
     threadId != null ? `message_thread_id="${threadId}"` : '',
     ev.kind !== 'message' ? `kind="${ev.kind}"` : '',

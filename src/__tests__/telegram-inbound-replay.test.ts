@@ -883,6 +883,40 @@ describe('replayMissedInbound', () => {
     expect(enqueued).toHaveLength(0)
   })
 
+  it('hands a newly received and paired DM to the main Maya session even with no transcript', async () => {
+    quietLogger()
+    const root = tmpRoot()
+    setupAgent(root, MAIN_AGENT_ID, {
+      evidence: [
+        JSON.stringify({ chat_id: DM, message_id: '42', user_id: DM, text: 'hello', forwarded: false, at: NOW - 500 }),
+        evidenceLine('900', '43', 'outside the pairing', NOW - 500),
+      ],
+    })
+    const { deps, enqueued } = makeDeps(root, { listAgents: () => [MAIN_AGENT_ID] })
+    const out = await replayMissedInbound(deps, true)
+    expect(Object.fromEntries(out.map(e => [e.messageId, e.result]))).toEqual({ '42': 'replayed', '43': 'chat-not-allowed' })
+    expect(enqueued).toHaveLength(1)
+    expect(enqueued[0].content).toContain(`chat_id="${DM}" message_id="42" user_id="${DM}"`)
+    expect(enqueued[0].content).toContain('hello')
+    expect(await replayMissedInbound(deps, true)).toEqual([])
+  })
+
+  it('forwards identity for grouped messages and drops a sender removed from the group allowlist', async () => {
+    quietLogger()
+    const root = tmpRoot()
+    setupAgent(root, MAIN_AGENT_ID, {
+      access: { dmPolicy: 'allowlist', groups: { [GROUP]: { allowFrom: [DM] } } },
+      evidence: [
+        JSON.stringify({ chat_id: GROUP, message_id: '42', user_id: DM, text: 'forward', forwarded: true, at: NOW - 500 }),
+        JSON.stringify({ chat_id: GROUP, message_id: '43', user_id: '900', text: 'removed', at: NOW - 500 }),
+      ],
+    })
+    const { deps, enqueued } = makeDeps(root, { listAgents: () => [MAIN_AGENT_ID] })
+    const out = await replayMissedInbound(deps, true)
+    expect(Object.fromEntries(out.map(e => [e.messageId, e.result]))).toEqual({ '42': 'replayed', '43': 'chat-not-allowed' })
+    expect(enqueued[0].content).toContain(`user_id="${DM}" forwarded="1"`)
+  })
+
   it('7h: disabled returns [] and reads nothing', async () => {
     const root = tmpRoot()
     const listAgents = vi.fn(() => ['agent-a'])

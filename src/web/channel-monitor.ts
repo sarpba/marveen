@@ -1,4 +1,4 @@
-import { mayaEnabled, mayaModel } from '../../scripts/lib/maya.mjs'
+import { mayaEnabled, mayaModel, mayaShellEnv } from '../../scripts/lib/maya.mjs'
 import { tmuxStderr } from './tmux-stderr.js'
 import { writeMainExtraPluginsSettings } from './main-extra-plugins-settings.js'
 import { decideSkipTrace, decideMenuPassTrace, type SkipTraceState } from './monitor-trace.js'
@@ -1240,7 +1240,10 @@ export function buildMainSessionRespawnCmd(opts: {
   const gromzoSlug = (primaryIsGromzo && primaryReady) || extras.includes(MAIN_GROMZO_PLUGIN_ID)
     ? mainGromzoSlug(opts.mainAgentId ?? MAIN_AGENT_ID)
     : null
-  const channelsList = [...(primary ? [`plugin:${primary}`] : []), ...extras.map((p) => `plugin:${p}`)]
+  const channelsList = [primary, ...extras]
+    .filter(p => p && !(opts.customProviderEnv === mayaShellEnv
+      && opts.channelStateEnv.name === 'TELEGRAM_STATE_DIR' && p === 'telegram@claude-plugins-official'))
+    .map(p => `plugin:${p}`)
   const gromzoToken = gromzoSlug ? gromzoTokenExport(opts.gromzoTokenFile !== undefined ? opts.gromzoTokenFile : gromzoTokenFile(gromzoSlug)) : ''
   return [
     // FLEETVENV923: same venv-first PATH as startAgentProcess and channels.sh.

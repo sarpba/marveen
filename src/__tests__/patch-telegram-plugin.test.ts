@@ -114,12 +114,13 @@ describe('patch-telegram-plugin.py', () => {
     const stateDir = mkdtempSync(join(tmpdir(), 'tg-evid-'))
     try {
       const fs = require('node:fs')
-      const fn = new Function('writeFileSync', 'statSync', 'renameSync', 'join', 'STATE_DIR', 'chat_id', 'msgId', 'text', lines[i])
-      fn(fs.writeFileSync, fs.statSync, fs.renameSync, join, stateDir, '42', 901, '/model opus')
-      fn(fs.writeFileSync, fs.statSync, fs.renameSync, join, stateDir, '42', undefined, 'szia')
+      const fn = new Function('writeFileSync', 'statSync', 'renameSync', 'join', 'STATE_DIR', 'chat_id', 'msgId', 'text', 'from', 'ctx', lines[i])
+      fn(fs.writeFileSync, fs.statSync, fs.renameSync, join, stateDir, '42', 901, '/model opus', { id: 42 }, {})
+      fn(fs.writeFileSync, fs.statSync, fs.renameSync, join, stateDir, '42', undefined, 'szia', { id: 42 }, { message: { forward_origin: {} } })
       const recs = readFileSync(join(stateDir, 'inbound-evidence.jsonl'), 'utf-8').trim().split('\n').map(l => JSON.parse(l))
       expect(recs.map(r => [r.chat_id, r.message_id, r.text])).toEqual([['42', '901', '/model opus'], ['42', null, 'szia']])
       expect(typeof recs[0].at).toBe('number')
+      expect(recs.map(r => [r.user_id, r.forwarded])).toEqual([['42', false], ['42', true]])
     } finally { rmSync(stateDir, { recursive: true, force: true }) }
   })
 

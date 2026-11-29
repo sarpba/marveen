@@ -116,7 +116,8 @@ EVID_INSERT = (
     "{indent}try {{ const evidFile = join(STATE_DIR, 'inbound-evidence.jsonl'); "
     "try {{ if (statSync(evidFile).size > 262144) renameSync(evidFile, evidFile + '.1') }} catch {{}}; "
     "writeFileSync(evidFile, JSON.stringify({{ chat_id, message_id: msgId != null ? String(msgId) : null, "
-    "text, at: Date.now() }}) + '\\n', {{ flag: 'a', mode: 0o600 }}) }} catch {{}} " + EVID_MARKER + "\n"
+    "text, user_id: String(from.id), forwarded: !!ctx.message?.forward_origin, "
+    "at: Date.now() }}) + '\\n', {{ flag: 'a', mode: 0o600 }}) }} catch {{}} " + EVID_MARKER + "\n"
 )
 
 # The staff are asked one question at a time, with lettered options (A/B/C),
@@ -856,6 +857,15 @@ def patch_text(text, topics=False, buttons=True, lang="hu", max_age_hours=0, rea
     `max_age_hours` the age past which a button tap delivers nothing (TELEGRAM_REPLY_BUTTONS_MAX_AGE_HOURS, 0 = never)."""
     results = []
     for patch in PATCHES:
+        if patch["name"] == "evid":
+            # Installations already carry the original evidence line. Extend it in place.
+            old = "text, at: Date.now() }"
+            new = "text, user_id: String(from.id), forwarded: !!ctx.message?.forward_origin, at: Date.now() }"
+            updated = "".join(line.replace(old, new) if EVID_MARKER in line else line for line in text.splitlines(keepends=True))
+            if updated != text:
+                text = updated
+                results.append((patch, "patched"))
+                continue
         text, status = patch["apply"](text, buttons, max_age_hours, lang) if "apply" in patch else apply_patch(text, patch)
         results.append((patch, status))
     # pairtext last: independent of the others (its own marker and anchors), all-or-nothing on its own.

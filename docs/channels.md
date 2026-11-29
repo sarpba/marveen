@@ -20,6 +20,8 @@ Hangüzenetet is megért (átírja szöveggé), képet és fájlt küld-fogad �
 
 A csatorna-integráció Claude Code **plugin**-ként fut (Telegram, Slack, Discord, WhatsApp és Teams plugin). Az inbound üzenetek `<channel source="..." chat_id="..." user="..." ts="...">` formátumban érkeznek; a válasz a `reply` tool-on megy vissza (a `chat_id`-vel). Kép: `image_path` attribútum → beolvasás; egyéb attachment: `download_attachment`.
 
+Ha a fő ágens Mayát és elsődleges Telegram-csatornát használ, a Telegram-plugin fogadja az üzeneteket és ellenőrzi a párosítást. A dashboard a jóváhagyott szöveges üzeneteket a Marveen üzenetsorán át adja a fő ágensnek. A válasz a Telegram-plugin `reply` eszközén keresztül jut vissza a feladóhoz.
+
 ### Időkezelés
 
 A channel `ts` UTC-ben jön (Z-postfix); a megjelenítés mindig helyi időzónára (Europe/Budapest, CEST/CET) konvertálva. Bármilyen időpontos feladat első lépése a valós idő tisztázása.

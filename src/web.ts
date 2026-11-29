@@ -49,7 +49,7 @@ import { startInboundProber } from './web/inbound-probe.js'
 import { startChannelHealthMonitor } from './web/channel-health-monitor.js'
 import { startChannelIntakeMonitor } from './web/channel-intake-monitor.js'
 import { startQuotaNotice } from './web/quota-notice.js'
-import { startTelegramInboundReplay } from './web/telegram-inbound-replay.js'
+import { startMayaTelegramInbox, startTelegramInboundReplay } from './web/telegram-inbound-replay.js'
 import { startTeamsCredentialMonitor } from './web/teams-credential-monitor.js'
 import { startStuckInputWatcher } from './web/stuck-input-watcher.js'
 import { startMessageSeenSweep } from './web/message-seen-sweep.js'
@@ -646,6 +646,7 @@ export function startWebServer(port = 3420): http.Server {
   // A message that reaches a sub-agent's Telegram plugin before Claude Code has registered its channel handler (the
   // first seconds after every restart) is dropped silently; this re-delivers it from the plugin's own inbound log.
   const stopTelegramInboundReplay = servicesOff ? undefined : startTelegramInboundReplay()
+  const stopMayaTelegramInbox = servicesOff ? undefined : startMayaTelegramInbox()
   if (!servicesOff) logger.info('Telegram inbound replay started (60s poll, 90s offset)')
   const teamsCredentialInterval = servicesOff ? undefined : startTeamsCredentialMonitor()
   if (!servicesOff) logger.info('Teams credential monitor started (daily, 5min offset)')
@@ -985,6 +986,7 @@ setInterval(() => { try { sweepExpiredDesktopLock() } catch { /* never kill the 
     clearInterval(channelHealthInterval)
     if (channelIntakeInterval) clearInterval(channelIntakeInterval)
     if (stopTelegramInboundReplay) stopTelegramInboundReplay()
+    stopMayaTelegramInbox?.()
     if (teamsCredentialInterval) clearInterval(teamsCredentialInterval)
     if (costsSyncInterval) clearInterval(costsSyncInterval)
     clearInterval(stuckInputInterval)

@@ -16,6 +16,16 @@ const base = {
 }
 
 describe('buildMainSessionRespawnCmd: the custom provider env', () => {
+  it('keeps the Telegram tools through the settings file while the Maya inbox owns delivery', () => {
+    const cmd = buildMainSessionRespawnCmd({ ...base,
+      extraSettingsPath: '/channel-settings.json',
+      customProviderEnv: mayaShellEnv,
+      extraPluginIds: ['slack-channel@marveen-marketplace'],
+    } as never)
+    expect(cmd).toContain("--settings '/channel-settings.json'")
+    expect(cmd).toContain('--channels plugin:slack-channel@marveen-marketplace')
+    expect(cmd).not.toContain('plugin:telegram@claude-plugins-official')
+  })
   it('goes after the auth post-file and before claude, and the --model flag is dropped', () => {
     const cmd = buildMainSessionRespawnCmd({ ...base, customProviderEnv: ENV } as never)
     const env = cmd.indexOf(ENV)

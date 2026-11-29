@@ -364,7 +364,15 @@ if [ -n "$NODE_BIN" ] && [ -f "$INSTALL_DIR/dist/web/agent-process.js" ]; then
 fi
 if [ -z "$CUSTOM_PROVIDER_ENV" ]; then
   _maya_env="$(node "$INSTALL_DIR/scripts/maya.mjs" --shell)" || exit 1
-  if [ -n "$_maya_env" ]; then CUSTOM_PROVIDER_ENV="$_maya_env && "; MODEL_FLAG=""; fi
+  if [ -n "$_maya_env" ]; then
+    CUSTOM_PROVIDER_ENV="$_maya_env && "
+    MODEL_FLAG=""
+    # Keep the Telegram MCP plugin for pairing and replies. The dashboard delivers incoming messages.
+    if [ "${CHANNEL_PROVIDER:-}" = telegram ]; then
+      CHANNELS_ARG="${CHANNELS_ARG// plugin:telegram@claude-plugins-official/}"
+      [ "$CHANNELS_ARG" != "--channels" ] || CHANNELS_ARG=""
+    fi
+  fi
 fi
 
 # Full PATH with .bun/bin -- without it the respawned bun telegram bridge does
