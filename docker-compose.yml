@@ -18,6 +18,9 @@ services:
     image: ghcr.io/szotasz/marveen:${MARVEEN_VERSION:-latest}
     restart: unless-stopped
     environment:
+      MAYA_BASE_URL: ${MAYA_BASE_URL:-http://host.docker.internal:8079}
+      MAYA_MODEL: ${MAYA_MODEL:-}
+      MARVEEN_MODEL_BACKEND: ${MARVEEN_MODEL_BACKEND:-maya}
       MARVEEN_CHANNEL: ${MARVEEN_CHANNEL:-telegram}
       MARVEEN_AGENT_ID: ${MARVEEN_AGENT_ID:-marveen}
       MARVEEN_LANG: ${MARVEEN_LANG:-en}
@@ -25,6 +28,8 @@ services:
       MARVEEN_DOMAIN: ${MARVEEN_DOMAIN:-}
       TZ: ${TZ:-UTC}
       WEB_PORT: "3420"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       - "127.0.0.1:3420:3420"
     volumes:

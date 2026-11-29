@@ -1,3 +1,4 @@
+import { localModelFor } from '../../scripts/lib/maya.mjs'
 import { validateAgentEngine, resolveAgentEngine, resolveCodexConfigDir, resolveCodexIdentity, resolveCodexSandbox, type AgentEngineConfig, type CodexSandboxProfile } from './agent-engine.js'
 import { readFileSync, existsSync, readdirSync, statSync, lstatSync, realpathSync } from 'node:fs'
 import { join, resolve, sep } from 'node:path'
@@ -181,7 +182,9 @@ export function resolveAgentModelDetailed(name: string): ModelResolution {
   } catch {
     return { model: DEFAULT_MODEL, source: 'default' }
   }
-  return resolveAgentModelFromConfig(config, readModelProfileMap(), DEFAULT_MODEL, resolveModelId)
+  const resolved = resolveAgentModelFromConfig(config, readModelProfileMap(), DEFAULT_MODEL, resolveModelId)
+  // Existing Claude profiles move with the install. A custom provider owns its model IDs.
+  return config.customProvider ? resolved : { ...resolved, model: localModelFor(resolved.model) }
 }
 
 // Unchanged contract: the concrete model id this agent runs on. For every

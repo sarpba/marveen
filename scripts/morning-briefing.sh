@@ -154,7 +154,11 @@ fi
 # channel session; this script is the manual path an operator opts into, and it
 # must not quietly spend the install's subscription login on an unattended run.
 # No key: no model call, no stamp, a non-zero exit so `systemctl status` shows it.
-if [ -z "${ANTHROPIC_API_KEY:-}" ]; then
+maya_env="$(node "$INSTALL_DIR/scripts/maya.mjs" --shell)" || exit 1
+unset CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_AUTH_TOKEN
+if [ -n "$maya_env" ]; then
+  eval "$maya_env" || exit 1
+elif [ -z "${ANTHROPIC_API_KEY:-}" ]; then
   echo "=== Reggeli napindító MEGTAGADVA: nincs ANTHROPIC_API_KEY (a .env-ben vagy a környezetben). Ez a szkript csak API-kulccsal fut; a napindítót a reggeli-napindito ütemezett feladat szállítja. -- guard nem pecsételve ===" >> "$LOG"
   echo "morning-briefing: refusing to run without ANTHROPIC_API_KEY (the subscription login is not used headlessly); the seeded reggeli-napindito task delivers the briefing" >&2
   exit 1
@@ -168,7 +172,6 @@ if [ "$(id -u)" = "0" ]; then export IS_SANDBOX=1; fi
 # The subscription tokens an .env may carry are dropped too, so the call cannot
 # fall back to them (MORNTIMER2197).
 env -u TELEGRAM_BOT_TOKEN -u SLACK_BOT_TOKEN -u SLACK_APP_TOKEN -u DISCORD_BOT_TOKEN \
-  -u CLAUDE_CODE_OAUTH_TOKEN -u ANTHROPIC_AUTH_TOKEN \
   TELEGRAM_STATE_DIR="$NO_CHANNEL_STATE" SLACK_STATE_DIR="$NO_CHANNEL_STATE" \
   DISCORD_STATE_DIR="$NO_CHANNEL_STATE" GOOGLECHAT_STATE_DIR="$NO_CHANNEL_STATE" \
   TEAMS_STATE_DIR="$NO_CHANNEL_STATE" \

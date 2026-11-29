@@ -224,6 +224,10 @@ fi
 # (dist/owner-identity.js) and names no id.
 _owner_notice="$(node -e 'import(process.argv[1]).then((m) => { const n = m.ownerUnsetNotice(m.resolveOwnerIdentity()); if (n) process.stdout.write(n) }).catch(() => {})' "$INSTALL_DIR/dist/owner-identity.js" 2>/dev/null)"
 [ -n "$_owner_notice" ] && warn "$_owner_notice"
+backend="$(node "$INSTALL_DIR/scripts/maya.mjs" --backend)" || exit 1
+if [ "$backend" = maya ]; then
+  if node "$INSTALL_DIR/scripts/maya.mjs" --check; then ok "Maya"; else fail "Maya model unavailable"; fi
+else
 # Auth: mirrors claudeAuthPresent() in src/web/routes/onboarding.ts -- there are
 # five legs, and only the first two live in .env. Checking .env alone reported a
 # perfectly authenticated macOS install (Keychain leg) as broken.
@@ -268,6 +272,7 @@ CREDS="$HOME/.claude/.credentials.json"
 if [ -f "$CREDS" ]; then
   HOURS_LEFT=$(python3 -c "import json,time; o=json.load(open('$CREDS')).get('claudeAiOauth',{}); e=o.get('expiresAt',0); print(round((e-time.time()*1000)/3600000,1) if e else -1)" 2>/dev/null)
   [ "$HOURS_LEFT" != "-1" ] && echo "  (legacy .credentials.json: ${HOURS_LEFT}h left -- not critical alongside the setup-token)"
+fi
 fi
 
 # --- Ledger hook scripts ---

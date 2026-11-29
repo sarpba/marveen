@@ -1,3 +1,4 @@
+import { mayaEnabled, mayaModel } from '../scripts/lib/maya.mjs'
 import { homedir } from 'node:os'
 import { CLAUDE_CONFIG_DIR_ALLOWED, expandAndValidateConfigDir, hasParentTraversal } from './config-dir-path.js'
 import { alertChatFormatError, alertChatProviderOf, OWNER_ALERT_CHAT_KEY } from './alert-chat-format.js'
@@ -312,6 +313,7 @@ function validFusionWeight(v: string): string | null {
 // The Claude models an agent / worker setting may pick. Shared by DEFAULT_AGENT_MODEL and
 // MARVEEN_WORKER_MODEL_FAST so the two pickers can never drift apart (WORKERMODELFAST1109).
 export const AGENT_MODEL_CHOICES: readonly string[] = [
+  ...(mayaEnabled ? [mayaModel] : []),
   // Opus 5.5: ONLY the 1M variant is offered (owner decision 2026-09-23, Marveen 28541).
   'claude-opus-5-5[1m]',
   'claude-opus-5',
@@ -1667,7 +1669,7 @@ export const SETTINGS_REGISTRY: SettingDefinition[] = [
   {
     key: 'DEFAULT_AGENT_MODEL',
     type: 'string',
-    default: DISTRIBUTION_DEFAULT_AGENT_MODEL,
+    default: mayaEnabled ? mayaModel : DISTRIBUTION_DEFAULT_AGENT_MODEL,
     description: 'Az új ügynökök alapértelmezett modellje, egyben a háttér-worker sessionök modellje. Meglévő ügynökök NEM változnak: akinek az agent-config.json-jában konkrét modell van, az marad. A módosítás a szolgáltatás újraindításakor lép életbe.',
     module: 'agents',
     secret: false,

@@ -1,3 +1,4 @@
+import { mayaEnabled, mayaEnv, mayaModel } from '../scripts/lib/maya.mjs'
 import { query } from '@anthropic-ai/claude-agent-sdk'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
@@ -176,7 +177,7 @@ export async function runAgent(
     // so the call still completes (API billing) instead of dying silently (the
     // 2026-06-10 bake failure mode). Every other outcome returns as-is.
     if (!authFailed) return { text, error }
-    logger.error('runAgent: worker auth unrecoverable, falling back to SDK backend for this call (API billing)')
+    logger.error({ backend: mayaEnabled ? 'maya' : 'anthropic' }, 'runAgent: worker authentication failed, retrying through the SDK')
   }
   // --- legacy SDK path (rollback: MARVEEN_AGENT_BACKEND=sdk; API billing) ---
   let newSessionId: string | undefined
@@ -202,7 +203,9 @@ export async function runAgent(
         ...(claudeCodeBin ? { pathToClaudeCodeExecutable: claudeCodeBin } : {}),
         ...(allowTools ? {} : { disallowedTools: DEFAULT_DISALLOWED_TOOLS }),
         ...(sessionId ? { resume: sessionId } : {}),
-        ...(env ? { env: { ...process.env, ...env } } : {}),
+        ...(mayaEnabled
+          ? { model: mayaModel, env: mayaEnv({ ...process.env, ...env }) }
+          : env ? { env: { ...process.env, ...env } } : {}),
       },
     })
 

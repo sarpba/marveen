@@ -69,6 +69,16 @@ Minden ágens saját, réteges memóriával rendelkezik (hot / warm / cold / sha
 
 → **Részletek:** [docs/memory-system.md](docs/memory-system.md)
 
+## Helyi modell (Maya)
+
+A Claude Code kliens alapértelmezés szerint a Maya `http://127.0.0.1:8079/v1/messages` végpontján futó DeepSeek modellt használja. Ehhez nincs szükség Anthropic-fiókra vagy API-kulcsra. A kapcsolatot a projekt könyvtárából ellenőrizheted:
+
+```bash
+node scripts/maya.mjs --check
+```
+
+Ha másik modellt töltesz be a Mayán, írd a `/v1/models` által visszaadott azonosítót a `.env` fájl `MAYA_MODEL` mezőjébe. A `MAYA_BASE_URL` a kiszolgáló gyökércíme. Konténerből vagy távoli ágensből annak a gépnek az elérhető címét add meg, amelyiken a Maya fut. A módosításokat a dashboard és az ágensmunkamenetek újraindításkor olvassák be.
+
 ## Telepítés
 
 ### macOS / Linux
@@ -112,16 +122,17 @@ A Windows telepítő automatikusan beállítja a WSL-t (Windows Subsystem for Li
 Marveen also runs as a container with Docker Compose, on any Linux server with Docker:
 
 ```bash
-git clone -b main https://github.com/Szotasz/marveen.git && cd marveen
-docker compose up -d
+# From the checkout with the Maya integration
+docker build -t ghcr.io/szotasz/marveen:maya-local .
+MARVEEN_VERSION=maya-local docker compose up -d
 docker compose logs marveen   # the dashboard link
 ```
 
-The dashboard listens on the server's `127.0.0.1` only: connect with Marveen Bridge or an SSH tunnel, or use your own domain with automatic HTTPS (`MARVEEN_DOMAIN=... docker compose --profile tls up -d`). The setup wizard in the dashboard asks for the owner, the Claude login (`claude setup-token`) and the chat channel. Full guide: [docs/docker.md](docs/docker.md).
+The dashboard listens on the server's `127.0.0.1` only: connect with Marveen Bridge or an SSH tunnel, or use your own domain with automatic HTTPS (`MARVEEN_DOMAIN=... docker compose --profile tls up -d`). The setup wizard in the dashboard asks for the owner, the chat channel and pairing. Full guide: [docs/docker.md](docs/docker.md).
 
 A telepítő végigvezet a beállításokon:
 1. Függőségek ellenőrzése és telepítése
-2. Claude Code bejelentkezés
+2. A Maya modellkapcsolat ellenőrzése
 3. Telegram bot létrehozása
 4. Személyes beállítások (a bot neve és a termék/márka neve)
 5. Szolgáltatások indítása

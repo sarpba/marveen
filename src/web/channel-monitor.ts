@@ -1,3 +1,4 @@
+import { mayaEnabled, mayaModel } from '../../scripts/lib/maya.mjs'
 import { tmuxStderr } from './tmux-stderr.js'
 import { writeMainExtraPluginsSettings } from './main-extra-plugins-settings.js'
 import { decideSkipTrace, decideMenuPassTrace, type SkipTraceState } from './monitor-trace.js'
@@ -13,7 +14,7 @@ import { logger } from '../logger.js'
 import { mainRelaunchSucceeded } from '../auto-restart.js'
 import { MAIN_AGENT_ID, SERVICE_ID, BOT_NAME, CHANNEL_PROVIDER, PROJECT_ROOT, RESPAWN_ENABLED } from '../config.js'
 import { launchableDistributionDefaultSync } from './default-model-guard.js'
-import { agentDir, listAgentNames, readAgentChannelProvider, readAgentRemoteHost, readAgentWorksourceChannel } from './agent-config.js'
+import { agentDir, listAgentNames, readAgentCustomProvider, readAgentModel, readAgentChannelProvider, readAgentRemoteHost, readAgentWorksourceChannel } from './agent-config.js'
 import { listKanbanCards, createAgentMessage } from '../db.js'
 import {
   agentHasChannel,
@@ -1084,6 +1085,11 @@ function readEnvValue(projectRoot: string, key: string): string {
 // the constant the shell path reads out of dist/config-registry.js), so this
 // resolver can no longer return empty while a distribution default exists.
 export function readConfiguredMainModel(projectRoot: string = PROJECT_ROOT): string {
+  if (mayaEnabled) return readAgentCustomProvider(MAIN_AGENT_ID) ? readAgentModel(MAIN_AGENT_ID) : mayaModel
+  return readConfiguredClaudeModel(projectRoot)
+}
+
+export function readConfiguredClaudeModel(projectRoot: string): string {
   const fromEnv = readEnvValue(projectRoot, 'MAIN_AGENT_MODEL')
   if (fromEnv) return fromEnv
   try {

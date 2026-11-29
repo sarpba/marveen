@@ -1,3 +1,4 @@
+import { mayaEnabled, mayaModel, mayaShellEnv } from '../../scripts/lib/maya.mjs'
 import { tmuxStderr } from './tmux-stderr.js'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, rmSync, readFileSync, writeFileSync, readdirSync, lstatSync, symlinkSync, realpathSync } from 'node:fs'
@@ -77,7 +78,7 @@ const WORKER_MODEL_OVERRIDE = process.env.MARVEEN_WORKER_MODEL ?? null
 // The decision now carries `unlaunchable` for an explicit value the measured
 // CLI cannot run (fail-open: an unmeasured CLI flags nothing; a custom-provider
 // model is not a Claude model and is not checked).
-export type WorkerModelSourceLabel = 'env:MARVEEN_WORKER_MODEL' | 'env:MARVEEN_WORKER_MODEL_FAST' | 'custom-provider' | 'env:DEFAULT_AGENT_MODEL' | 'default'
+export type WorkerModelSourceLabel = 'env:MARVEEN_WORKER_MODEL' | 'env:MARVEEN_WORKER_MODEL_FAST' | 'custom-provider' | 'maya' | 'env:DEFAULT_AGENT_MODEL' | 'default'
 export interface WorkerModelDecision {
   model: string
   source: WorkerModelSourceLabel
@@ -91,6 +92,8 @@ export interface WorkerModelDecision {
   unlaunchable: { requested: string; minCli: string; installedCli: string; fallback: string | null } | null
 }
 export interface WorkerModelInputs {
+  /** Local replacement for the normal Claude backend, after custom-provider resolution. */
+  mayaModel?: string
   /** MARVEEN_WORKER_MODEL, or null. */
   override: string | null
   /** Source label for `override` (the fast session's own model reports its own key). */
@@ -126,6 +129,7 @@ export function resolveWorkerModel(i: WorkerModelInputs): WorkerModelDecision {
     const fallback = isModelUnsupportedByCli(candidate, installed) ? null : candidate
     return { model: fallback ?? model, source, unlaunchable: { requested: model, minCli: req.minCli, installedCli: installed, fallback } }
   }
+  if (i.mayaModel) return { model: i.mayaModel, source: 'maya', unlaunchable: null }
   if (i.override) return explicit(i.override, i.overrideSource ?? 'env:MARVEEN_WORKER_MODEL')
   if (i.customProviderModel) return { model: i.customProviderModel, source: 'custom-provider', unlaunchable: null }
   if (!i.defaultIsDistribution) return explicit(i.configuredDefault, 'env:DEFAULT_AGENT_MODEL')
@@ -596,7 +600,7 @@ export function ensureWorkerCwd(ctx: WorkerCtx = ctxSlow): void {
     // cross-process refresh race the fleet token exists to avoid (the Linux
     // #537 failure family; 2026-07-15 bootcamp). Without a fleet token the
     // symlink stays -- it is then the worker's only auth source.
-    const skipSharedCreds = hasFleetOauthToken()
+    const skipSharedCreds = mayaEnabled || hasFleetOauthToken()
     if (skipSharedCreds) {
       const credsLink = join(ctx.configDir, '.credentials.json')
       if (lstatSyncSafe(credsLink)?.isSymbolicLink()) rmSync(credsLink, { force: true })
@@ -647,7 +651,7 @@ export function ensureWorkerCwd(ctx: WorkerCtx = ctxSlow): void {
   // Subscription auth: materialise the host login JSON as .credentials.json AND
   // clear the stale path-hashed Keychain entry that would shadow it (see the
   // macOS auth-precedence note at the top of this file).
-  seedWorkerCredentials(ctx)
+  if (!mayaEnabled) seedWorkerCredentials(ctx)
 
   // Inherit project-scoped MCP servers under the worker's own cwd key, AND
   // pre-accept the first-run dialogs so the headless interactive session never
@@ -922,7 +926,10 @@ function startWorkerSessionFor(ctx: WorkerCtx): void {
   if (ctx.modelOverride) { customEnvPrefix = ''; customProviderModel = null }
   // DEFAULTCLIGUARD927 keeps guarding the shipped default inside; WORKERMODEL1773
   // flags an explicit value the measured CLI cannot run.
+  const usesMaya = mayaEnabled && !customEnvPrefix
+  if (usesMaya) customEnvPrefix = mayaShellEnv + ' && '
   const decision = resolveWorkerModel({
+    mayaModel: usesMaya ? mayaModel : undefined,
     override,
     overrideSource: ctx.modelOverride ? 'env:MARVEEN_WORKER_MODEL_FAST' : 'env:MARVEEN_WORKER_MODEL',
     customProviderModel,
@@ -953,7 +960,7 @@ function startWorkerSessionFor(ctx: WorkerCtx): void {
     logger.warn({ session: ctx.session }, 'WORKERAUTOUPDATE1011: WORKER_AUTOUPDATE is on but claude is not a native install; the slow worker stays pinned')
   }
   const launch =
-    (hasFleetOauthToken() ? `export CLAUDE_CODE_OAUTH_TOKEN="$(cat ${shArg(FLEET_OAUTH_TOKEN_PATH)})"; ` : '') +
+    (!mayaEnabled && hasFleetOauthToken() ? `export CLAUDE_CODE_OAUTH_TOKEN="$(cat ${shArg(FLEET_OAUTH_TOKEN_PATH)})"; ` : '') +
     `export CLAUDE_CONFIG_DIR=${shArg(ctx.configDir)}; ` +
     autoUpdaterEnv +
     `export CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false; ` +
@@ -1307,7 +1314,7 @@ export async function runViaWorker(
       // r.kind === 'auth'
       if (attempt === 0) {
         logger.warn({ session: ctx.session }, 'agent-worker: auth failure -> recovering (reseed creds + clear keychain + restart)')
-        seedWorkerCredentials(ctx)
+        if (!mayaEnabled) seedWorkerCredentials(ctx)
         restartWorkerSession(ctx)
         continue
       }

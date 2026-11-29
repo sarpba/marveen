@@ -76,6 +76,7 @@ export interface ModelResolution {
 }
 
 export interface AgentModelConfig {
+  customProvider?: unknown;
   // Legacy and still highest precedence: a concrete model id or alias.
   model?: unknown;
   // Optional generic tier.

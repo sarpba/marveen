@@ -159,14 +159,8 @@ describe('the start-of-run check (before any step)', () => {
     expect(r.stdout + r.stderr).not.toContain(VALUE)
   })
 
-  it('auth: without the pre-placed store/.claude-oauth-token the run stops and names the file', () => {
-    const r = check(TG(), { dir: checkout(false) })
-    expect(r.status).toBe(1)
-    expect(r.stderr).toContain('store/.claude-oauth-token')
-    // an install .env carrying the token is the same service_auth_present path, accepted
-    const d = checkout(false)
-    writeFileSync(join(d, '.env'), 'CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-' + 'y'.repeat(50) + '\n')
-    expect(check(TG(), { dir: d }).stdout).toContain('PASSED')
+  it('accepts the default local model without a pre-placed cloud credential', () => {
+    expect(check(TG(), { dir: checkout(false) }).stdout).toContain('PASSED')
   })
 
   it('outside a checkout (no package.json) the run stops before any step', () => {

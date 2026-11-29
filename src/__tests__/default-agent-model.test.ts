@@ -5,6 +5,7 @@ import {
   validateSettingValue,
   DISTRIBUTION_DEFAULT_AGENT_MODEL,
 } from '../config-registry.js'
+import { mayaEnabled, mayaModel } from '../../scripts/lib/maya.mjs'
 import { DEFAULT_AGENT_MODEL } from '../config.js'
 import { DEFAULT_MODEL, MODEL_ALIASES, resolveModelId } from '../web/agent-config.js'
 import { CLAUDE_MODEL_MIN_CLI } from '../claude-cli-support.js'
@@ -30,7 +31,7 @@ describe('DEFAULT_AGENT_MODEL', () => {
   it('keeps the registry default and the boot constant on one literal', () => {
     // The whole point of DISTRIBUTION_DEFAULT_AGENT_MODEL living in the
     // zero-import registry module: these two can never drift.
-    expect(getSettingDefinition('DEFAULT_AGENT_MODEL')!.default).toBe(DISTRIBUTION_DEFAULT_AGENT_MODEL)
+    expect(getSettingDefinition('DEFAULT_AGENT_MODEL')!.default).toBe(mayaEnabled ? mayaModel : DISTRIBUTION_DEFAULT_AGENT_MODEL)
   })
 
   it('offers the distribution default among the selectable values', () => {
@@ -38,8 +39,7 @@ describe('DEFAULT_AGENT_MODEL', () => {
     expect(def.valueSet).toBeDefined()
     expect(def.valueSet).toContain(DISTRIBUTION_DEFAULT_AGENT_MODEL)
     expect(def.valueSet).toContain('claude-opus-5')
-    // The worker drives the `claude` CLI, so only Claude ids are admissible.
-    expect(def.valueSet!.every((m) => m.startsWith('claude-'))).toBe(true)
+    expect(def.valueSet!.every((m) => m === mayaModel || m.startsWith('claude-'))).toBe(true)
   })
 
   it('offers every CLI-gated (newest) model as a default, base id or its [1m] variant (FABLE52SELECTOR1109)', () => {

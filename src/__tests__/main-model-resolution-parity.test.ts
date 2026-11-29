@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach, beforeEach } from 'vitest'
+import { vi, afterAll, describe, it, expect, afterEach, beforeEach } from 'vitest'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, mkdirSync, writeFileSync, copyFileSync, rmSync, readFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
@@ -33,6 +33,10 @@ import ts from 'typescript'
 // agreed by accident. Restoring a clean tree would have ACTIVATED it. A test
 // that only exercised the TS side would have gone green through all of that --
 // hence parity: same fixtures through BOTH implementations, asserted equal.
+// This suite exercises the operator-selected Anthropic model chain.
+vi.hoisted(() => vi.stubEnv('MARVEEN_MODEL_BACKEND', 'anthropic'))
+afterAll(() => vi.unstubAllEnvs())
+
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = join(__dirname, '..', '..')
 const CHANNELS_SH = join(REPO_ROOT, 'scripts', 'channels.sh')

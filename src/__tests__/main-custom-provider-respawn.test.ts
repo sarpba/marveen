@@ -1,3 +1,4 @@
+import { mayaEnabled, mayaShellEnv } from '../../scripts/lib/maya.mjs'
 // HOSTINGERRETEST1125: the in-process main respawns carry the main agent's custom provider (the Hostinger AI Router),
 // as channels.sh's cold launch does. Before: a dashboard restart on Linux (a respawn-pane) and the restart after the
 // wizard's router step started the main agent without ANTHROPIC_BASE_URL / the key, on a Claude login the install
@@ -40,9 +41,9 @@ describe('mainCustomProviderLaunchEnv', () => {
     ...over,
   })
 
-  it('no provider: empty, and the helper is not run', () => {
+  it('uses the install backend when the main agent has no explicit provider', () => {
     const calls: string[][] = []
-    expect(mainCustomProviderLaunchEnv('/cfg', deps({ provider: () => null, calls }))).toBe('')
+    expect(mainCustomProviderLaunchEnv('/cfg', deps({ provider: () => null, calls }))).toBe(mayaEnabled ? mayaShellEnv : '')
     expect(calls).toEqual([])
   })
 

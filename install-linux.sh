@@ -398,7 +398,6 @@ if ni_on; then
   done
   if [ "$ADMIN_PREREQ" != 1 ]; then
     [ -f "$INSTALL_DIR/package.json" ] || ni_stop "$(_t ni.no_checkout) $INSTALL_DIR"
-    service_auth_present || ni_stop "$(_t ni.no_auth) $INSTALL_DIR/store/.claude-oauth-token"
     __need=(MARVEEN_OWNER_NAME MARVEEN_BOT_NAME) __files=()
     case "${MARVEEN_CHANNEL:-}" in
       telegram) NI_PROVIDER_CHOICE=1; __files=(MARVEEN_TELEGRAM_TOKEN_FILE) ;;
@@ -1238,6 +1237,10 @@ if [ "$IS_WSL" = "true" ]; then
   IS_HEADLESS=true
 fi
 
+MODEL_BACKEND="$(node "$INSTALL_DIR/scripts/maya.mjs" --backend)" || fail "A modellbeállítás nem olvasható."
+if [ "$MODEL_BACKEND" = maya ]; then
+  ok "A modell helyben, a Mayán fut."
+else
 # Skip the prompt only when THIS INSTALL already carries a credential the
 # services can read (a re-run, or the dashboard wizard got there first).
 # Gating on `claude auth status` here is what silently skipped token capture
@@ -1385,6 +1388,7 @@ else
   echo -e "    ${DIM}Tipikus okok: nincs ervenyes auth, halozati problema, regi claude CLI.${NC}"
   echo -e "    ${DIM}Javitas: \`claude --version\` -> \`claude /login\` (vagy ANTHROPIC_API_KEY/CLAUDE_CODE_OAUTH_TOKEN beallitas) -> \`claude --print \"ping\"\` ujra.${NC}"
 fi
+fi
 
 # Ensure ~/.claude directory tree has correct ownership and permissions.
 # On Ubuntu desktop, umask or prior package installs can leave these dirs
@@ -1455,8 +1459,8 @@ read -rp "$(_t prompt_your_name)" OWNER_NAME
 # It will be set automatically during the Telegram pairing flow.
 CHAT_ID="0"
 
-# VPS/cloud MCP warning (headless only)
-if [ "$IS_HEADLESS" = "true" ]; then
+# VPS/cloud MCP warning (headless subscription only)
+if [ "$MODEL_BACKEND" != maya ] && [ "$IS_HEADLESS" = "true" ]; then
   echo ""
   echo -e "${ORANGE}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
   echo -e "${ORANGE}  FIGYELEM: VPS / cloud szerver detektalva${NC}"
@@ -1945,6 +1949,14 @@ if [ -n "${OAUTH_TOKEN_INPUT:-}" ] && printf '%s' "$OAUTH_TOKEN_INPUT" | grep -E
 fi
 ok ".env letrehozva (chmod 600)"
 
+if [ "$MODEL_BACKEND" = maya ]; then
+  if node "$INSTALL_DIR/scripts/maya.mjs" --check; then
+    INSTALL_AUTH_STATE=OK
+  else
+    INSTALL_AUTH_STATE=BROKEN
+    warn "A Maya próbahívása sikertelen."
+  fi
+else
 # ── Fail-closed auth gate ────────────────────────────────────────────────────
 # Until now nothing verified that the AGENTS will actually be able to log in.
 # A skipped/empty token prompt produced a fully "successful" install whose main
@@ -2022,6 +2034,7 @@ case "$INSTALL_AUTH_STATE" in
     echo -e "    ${BOLD}Javitas most: ${BLUE}bash \"$INSTALL_DIR/scripts/auth.sh\"${NC}"
     ;;
 esac
+fi
 
 # SEEDRENDERLITERAL1108 / PERSONARENDERLITERAL1108: the persona renders and the seeding loops below render through the
 # shared lib (scripts/lib/seed-refresh.sh render_seed_template / render_persona_file): a name typed here with &, / or \
@@ -3376,7 +3389,9 @@ echo -e "${GREEN}━━━━━━━━━━━━━━━━━━━━━
 # The auth verdict is repeated LAST, because the "next steps" above tell the
 # user the bot will answer -- which is false when the services have no working
 # credential. A green frame must not be the final thing a broken install says.
-if [ "${INSTALL_AUTH_STATE:-UNKNOWN}" != "OK" ]; then
+if [ "$MODEL_BACKEND" = maya ] && [ "$INSTALL_AUTH_STATE" != OK ]; then
+  warn "Ellenőrizd a futó Maya modellt: node scripts/maya.mjs --check"
+elif [ "${INSTALL_AUTH_STATE:-UNKNOWN}" != "OK" ]; then
   echo ""
   if [ "${INSTALL_AUTH_STATE:-}" = "UNKNOWN" ]; then
     echo -e "  ${ORANGE}! FIGYELEM: az auth-ot nem sikerult ellenoriznunk.${NC}"

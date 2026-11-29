@@ -335,6 +335,10 @@ _resolve_main_model_raw() {
 
 # Test seam: print the resolved model and exit before any side effect.
 if [ "${1:-}" = "--resolve-main-model" ]; then
+  if [ -f "$INSTALL_DIR/scripts/maya.mjs" ]; then
+    _maya_model="$(node "$INSTALL_DIR/scripts/maya.mjs" --model)" || exit 1
+    if [ -n "$_maya_model" ]; then printf '%s\n' "$_maya_model"; exit 0; fi
+  fi
   resolve_main_model
   echo
   exit 0
@@ -1510,6 +1514,10 @@ EOF_MA
   fi
 
   unset _cfg_raw _cfg_line _cfg_mode _cfg_dir
+fi
+if [ -z "$CUSTOM_PROVIDER_ENV" ]; then
+  _maya_env="$(node "$INSTALL_DIR/scripts/maya.mjs" --shell)" || exit 1
+  if [ -n "$_maya_env" ]; then CUSTOM_PROVIDER_ENV="$_maya_env && "; MODEL_FLAG=""; fi
 fi
 unset _node_bin
 

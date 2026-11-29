@@ -10,13 +10,9 @@ behaves exactly as before: the same questions, the same output, the same files.
 ## Quick start
 
 ```bash
-cd ~
-git clone --branch main https://github.com/Szotasz/marveen.git
-cd marveen
-
-# 1. Claude auth: the token from `claude setup-token` (run on a machine with a browser)
-mkdir -p store && install -m 600 /dev/null store/.claude-oauth-token
-printf '%s\n' 'sk-ant-oat01-...' > store/.claude-oauth-token
+# Run from the Marveen checkout containing this installer.
+# 1. Start Maya with its model loaded, then verify the connection.
+node scripts/maya.mjs --check
 
 # 2. The channel secret, in a file of its own (mode 600)
 install -m 600 /dev/null ~/telegram-token
@@ -35,14 +31,14 @@ rm -f ~/telegram-token
 
 Do not run the installer with shell tracing (`DEBUG=1`, `bash -x`) while it reads secrets: a trace prints variable values.
 
-The run must start from a Marveen checkout (the directory with `package.json`); a standalone downloaded
-`install-linux.sh` is refused in this mode, because the token has to be in the checkout's `store/` before the run.
+Run the installer from the checkout containing `package.json` and `scripts/maya.mjs`.
 
 ## Requirements
 
 | What | How |
 |---|---|
-| Claude auth | `store/.claude-oauth-token` in the checkout, pre-placed (mode 600). An install `.env` that already carries `CLAUDE_CODE_OAUTH_TOKEN=` or `ANTHROPIC_API_KEY=` counts too (the same check the services use). No token: the run stops. The auth questions are never asked. |
+| Model | Maya defaults to `http://127.0.0.1:8079`. Set `MAYA_MODEL` in the install `.env` if the loaded model ID changes. |
+| Optional Anthropic backend | Set `MARVEEN_MODEL_BACKEND=anthropic` in the install `.env` and supply the existing service credential through that file or `store/.claude-oauth-token` (mode 600). |
 | sudo | The installer still calls `sudo` for packages, swap and the machine-wide channel settings. Run it as root over SSH, or as a user with passwordless sudo: a password prompt has no one to answer it. |
 
 ## Variables

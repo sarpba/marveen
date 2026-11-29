@@ -139,3 +139,24 @@ describe('resolveProviderEnv', () => {
     expect(r.exportsStr).toContain('ANTHROPIC_AUTH_TOKEN=ollama')
   })
 })
+
+describe('Maya backend', () => {
+  it('routes the install model locally before matching hosted DeepSeek model names', async () => {
+    const { mayaEnabled, mayaModel, mayaShellEnv } = await import('../../scripts/lib/maya.mjs')
+    if (!mayaEnabled) return
+    expect(resolveProviderEnv(mayaModel, () => { throw new Error('unexpected credential lookup') }))
+      .toEqual({ provider: 'maya', exportsStr: mayaShellEnv + ' && ' })
+  })
+  it('replaces inherited credentials and provider selection without altering the caller', async () => {
+    const { mayaEnv, mayaModel, mayaBaseUrl } = await import('../../scripts/lib/maya.mjs')
+    const inherited = { ANTHROPIC_API_KEY: 'old', ANTHROPIC_AUTH_TOKEN: 'old', CLAUDE_CODE_OAUTH_TOKEN: 'old',
+      CLAUDE_CODE_USE_VERTEX: '1', CLAUDE_CONFIG_DIR: '/isolated' }
+    const env = mayaEnv(inherited)
+    expect(env).toMatchObject({ ANTHROPIC_MODEL: mayaModel, ANTHROPIC_BASE_URL: mayaBaseUrl,
+      ANTHROPIC_AUTH_TOKEN: 'maya-local', CLAUDE_CONFIG_DIR: '/isolated', ANTHROPIC_DEFAULT_HAIKU_MODEL: mayaModel })
+    for (const key of ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_USE_VERTEX']) {
+      expect(env).not.toHaveProperty(key)
+    }
+    expect(inherited.ANTHROPIC_API_KEY).toBe('old')
+  })
+})

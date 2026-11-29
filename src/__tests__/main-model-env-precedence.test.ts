@@ -20,13 +20,17 @@
 // is supposed to mirror. A future edit that flips the precedence in channels.sh
 // alone would otherwise re-open exactly the same gap from the other direction.
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { vi, afterAll, describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 import { readConfiguredMainModel, readExtraChannelPluginIds } from '../web/channel-monitor.js'
 import { DISTRIBUTION_DEFAULT_AGENT_MODEL } from '../config-registry.js'
+
+// This suite exercises the operator-selected Anthropic model chain.
+vi.hoisted(() => vi.stubEnv('MARVEEN_MODEL_BACKEND', 'anthropic'))
+afterAll(() => vi.unstubAllEnvs())
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 

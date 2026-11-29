@@ -1,3 +1,4 @@
+import { mayaEnabled, mayaModel } from '../../../scripts/lib/maya.mjs'
 import { readPlanTokenStatus, type PlanTokenLaunchStatus } from '../plan-token-launch.js'
 import { validateAgentEngine, preflightCodexHome, syncCodexInstructions, omitDefaultCodexIdentity, type AgentEngine } from '../agent-engine.js'
 import { readAgentEngineConfigSafe, validateAgentEngineConfig } from '../agent-config.js'
@@ -1161,7 +1162,8 @@ export async function tryHandleAgents(ctx: RouteContext, webDir: string): Promis
     json(res, {
       cli: { version: cli.version, measuredAt: cli.measuredAt, error: cli.error, source: cli.source },
       claudeSupport,
-      claude: [
+      mayaModel: mayaEnabled ? mayaModel : null,
+      claude: mayaEnabled ? [] : [
         { id: 'claude-fable-5-2', label: 'Fable 5.2 (legújabb Fable)', minCli: CLAUDE_MODEL_MIN_CLI['claude-fable-5-2'].minCli },
         { id: 'claude-fable-5-1', label: 'Fable 5.1', minCli: CLAUDE_MODEL_MIN_CLI['claude-fable-5-1'].minCli },
         // Opus 5.5: ONLY the 1M variant (owner decision 2026-09-23). The gate table is keyed on the

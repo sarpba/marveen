@@ -1,3 +1,4 @@
+import { mayaEnabled, mayaModel } from '../../scripts/lib/maya.mjs'
 // Block B wiring: the profile layer must be ADDITIVE over the existing model
 // selection, not a replacement for it (marveen acceptance criterion,
 // 2026-07-29). That additivity is also what makes it upstream-committable.
@@ -61,8 +62,8 @@ afterAll(() => {
 });
 
 describe('additive over the existing selector', () => {
-  it('an agent with only a legacy explicit model resolves exactly as before', () => {
-    expect(readAgentModel('mp-legacy-explicit')).toBe('claude-sonnet-5');
+  it('a legacy explicit Claude model follows the install backend', () => {
+    expect(readAgentModel('mp-legacy-explicit')).toBe(mayaEnabled ? mayaModel : 'claude-sonnet-5');
     expect(resolveAgentModelDetailed('mp-legacy-explicit').source).toBe('explicit_model');
   });
 
@@ -70,7 +71,7 @@ describe('additive over the existing selector', () => {
     // This is the Block B acceptance criterion in one assertion: the two live
     // canary agents keep their explicit model AND gain a profile, and the
     // resolved-model diff is empty.
-    expect(readAgentModel('mp-canary-build')).toBe('claude-sonnet-5');
+    expect(readAgentModel('mp-canary-build')).toBe(mayaEnabled ? mayaModel : 'claude-sonnet-5');
     expect(readAgentModel('mp-canary-research')).toBe('deepseek-v4-pro');
     expect(resolveAgentModelDetailed('mp-canary-build').source).toBe('explicit_model');
     expect(resolveAgentModelDetailed('mp-canary-research').source).toBe('explicit_model');

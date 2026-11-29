@@ -572,6 +572,10 @@ run_guard() {
     fi
   fi
 
+  if [ -z "$CUSTOM_PROVIDER_ENV" ]; then
+    _maya_env="$(node "$INSTALL_DIR/scripts/maya.mjs" --shell)" || return 1
+    if [ -n "$_maya_env" ]; then CUSTOM_PROVIDER_ENV="$_maya_env && "; MODEL_FLAG=""; fi
+  fi
   # FLEETVENV923: the fleet venv's bin/ first, exactly as channels.sh boots the
   # session -- a respawn must not hand it a different python3 (#1626 review).
   . "$INSTALL_DIR/scripts/fleet-venv-prefix.sh" 2>/dev/null || fleet_venv_prefix() { :; }

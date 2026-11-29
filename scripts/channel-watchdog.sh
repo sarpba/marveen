@@ -362,6 +362,10 @@ if [ -n "$NODE_BIN" ] && [ -f "$INSTALL_DIR/dist/web/agent-process.js" ]; then
   fi
   unset _cfg_raw _cfg_line _cfg_mode _cfg_rest _cfg_dir _cfg_token_secret _ma_mode _ma_dir _ma_line _cp_dir _cp_rc
 fi
+if [ -z "$CUSTOM_PROVIDER_ENV" ]; then
+  _maya_env="$(node "$INSTALL_DIR/scripts/maya.mjs" --shell)" || exit 1
+  if [ -n "$_maya_env" ]; then CUSTOM_PROVIDER_ENV="$_maya_env && "; MODEL_FLAG=""; fi
+fi
 
 # Full PATH with .bun/bin -- without it the respawned bun telegram bridge does
 # not come up and the session is channel-less.

@@ -1,3 +1,4 @@
+import { mayaEnabled, mayaModel, mayaShellEnv } from '../../scripts/lib/maya.mjs'
 import { CHANNEL_TOKEN_UNSET, codexRelayDir } from './agent-engine.js'
 import { existsSync, readFileSync, mkdirSync, writeFileSync, readdirSync, lstatSync, symlinkSync, rmSync, realpathSync, renameSync, statSync, chmodSync, mkdtempSync, unlinkSync, readlinkSync, openSync, fstatSync, readSync, closeSync, fchmodSync, constants, constants as fsConstants } from 'node:fs'
 import { encodeClaudeProjectDir, projectDirHasSession } from '../claude-project-dir.js'
@@ -379,7 +380,7 @@ export function readSubAgentAuthAdvice(): { claudeAuthMissing: boolean; routerSu
   const claudeAuthMissing = subAgentClaudeAuthMissing({
     routerInstall: routerAvailable(PROJECT_ROOT),
     isMainAgent: false,
-    needsClaudeLogin: true,
+    needsClaudeLogin: !mayaEnabled,
     tokenExported: hasFleetOauthToken(),
     hostKeyLaunch: hostKeyOnlyInstall(),
     configuredConfigDir: false,
@@ -2041,7 +2042,7 @@ export function shSingleQuote(value: string): string {
  * amit a hivo a `launchSecretRef`-fel allit elo. Egy jovobeli ag, ami megint az erteket akarna
  * beirni, eloszor a PARAMETER TIPUSAT kellene visszaallitsa -- az pedig latszik a review-ban.
  */
-export type ProviderKind = 'claude' | 'deepseek' | 'minimax' | 'openrouter' | 'ollama' | 'custom'
+export type ProviderKind = 'maya' | 'claude' | 'deepseek' | 'minimax' | 'openrouter' | 'ollama' | 'custom'
 
 export function resolveProviderEnv(
   model: string,
@@ -2077,6 +2078,9 @@ export function resolveProviderEnv(
       provider: 'custom',
       exportsStr: `export ANTHROPIC_BASE_URL="${customProviderDef.baseUrl}" && ${headerExport}export ANTHROPIC_MODEL=${shSingleQuote(model)} && `,
     }
+  }
+  if (mayaEnabled && model === mayaModel) {
+    return { provider: 'maya', exportsStr: mayaShellEnv + ' && ' }
   }
   const isClaude = model.startsWith('claude-')
   const isDeepseek = model.startsWith('deepseek-')
@@ -2583,7 +2587,8 @@ function startRemoteAgentProcess(
   }
 
   const model = readAgentModel(name)
-  const cmd = buildRemoteLaunchCommand({ workdir, model, continue: hasPriorSession })
+  const remoteLaunch = buildRemoteLaunchCommand({ workdir, model, continue: hasPriorSession })
+  const cmd = mayaEnabled && !readAgentCustomProvider(name) && model === mayaModel ? mayaShellEnv + ' && ' + remoteLaunch : remoteLaunch
 
   try {
     runTmux(host, ['new-session', '-d', '-s', session, cmd], { timeout: 10000 })
@@ -2976,15 +2981,18 @@ export async function startAgentProcess(name: string, opts: StartOpts = {}): Pro
   // unusable field refuses the start, loudly, and never falls back to the fleet
   // token (see agent-oauth-token-file.ts). Absent field -> 'unset' -> every
   // branch below runs exactly as before.
-  const ownOauth = decideOwnOauthToken({
+  const resolvedModel = resolveAgentModelDetailed(name)
+  const customProviderId = readAgentCustomProvider(name)
+  const usesMaya = mayaEnabled && !customProviderId && resolvedModel.model === mayaModel
+  const ownOauth = usesMaya ? { kind: 'unset' as const } : decideOwnOauthToken({
     rawConfigJson: readFileOr(join(dir, 'agent-config.json'), '{}'),
     isMainAgent: name === MAIN_AGENT_ID,
     isRemote: !!(remote.host && remote.workdir),
     // The launcher's own discriminators (see isCustom / isClaude below): a set
     // customProvider wins over every model pattern, and for the rest the
     // resolved model must start with claude-.
-    isCustomProvider: readAgentCustomProvider(name) !== null,
-    isClaudeModel: resolveOpenRouterModel(readAgentModel(name)).startsWith('claude-'),
+    isCustomProvider: customProviderId !== null,
+    isClaudeModel: resolveOpenRouterModel(resolvedModel.model).startsWith('claude-'),
     authMode: readAgentAuthMode(name),
     hasExplicitConfigDir: readAgentClaudeConfigDir(name) !== null,
     hasClaudePlan: !!readAgentClaudePlan(name),
@@ -3043,7 +3051,7 @@ export async function startAgentProcess(name: string, opts: StartOpts = {}): Pro
   // and without the flag). Runs before launch so a valid setup-token retires
   // the rotating ~/.claude/.credentials.json; idempotent, so calling it per
   // start also self-heals if Claude Code recreates the file on a refresh.
-  renameSharedCredentialsIfSafe(claudeBin())
+  if (!usesMaya) renameSharedCredentialsIfSafe(claudeBin())
 
   // Shared-root agents park on the first-run "Select login method" picker when
   // ~/.claude.json lost hasCompletedOnboarding (2026-07-15 bootcamp incident);
@@ -3162,9 +3170,7 @@ export async function startAgentProcess(name: string, opts: StartOpts = {}): Pro
     // custom Anthropic-compatible endpoint.
     // DEFAULTCLIGUARD927: an agent that resolved no model of its own launches
     // the install default, guarded against a CLI that cannot run it.
-    const resolvedModel = resolveAgentModelDetailed(name)
     const rawModel = resolvedModel.source === 'default' ? await launchableInstallDefault(`agent:${name}`) : resolvedModel.model
-    const customProviderId = readAgentCustomProvider(name)
     // isCustom is true whenever an id is set -- even if the definition is missing.
     // The guard below catches the missing-definition case and aborts before any
     // string-pattern discriminator runs, so a deleted provider never silently
@@ -3184,9 +3190,9 @@ export async function startAgentProcess(name: string, opts: StartOpts = {}): Pro
     // (weekly-refreshed); a concrete OpenRouter id (contains '/') passes through.
     // Skip this resolution entirely for custom providers -- their model ids go
     // verbatim to the custom endpoint and have no openrouter-auto semantics.
-    const model = isCustom ? rawModel : resolveOpenRouterModel(rawModel)
+    const model = usesMaya || isCustom ? rawModel : resolveOpenRouterModel(rawModel)
     const authMode = readAgentAuthMode(name)
-    const isClaude = !isCustom && model.startsWith('claude-')
+    const isClaude = !usesMaya && !isCustom && model.startsWith('claude-')
     // 2fb86ef2 backstop: the decision above already refused a custom-provider or
     // non-Claude agent with its own token. Re-checked on the launcher's own
     // isClaude, so a drift between the two predicates refuses instead of
@@ -3513,7 +3519,7 @@ export async function startAgentProcess(name: string, opts: StartOpts = {}): Pro
     // launch: the agent either runs on the plan's own token in its isolated
     // dir, or is not started at all -- never on the fleet token in silence.
     let planToken: { secretId: string; statusPath: string } | null = null
-    if (planResolution.tokenSecretId) {
+    if (!usesMaya && planResolution.tokenSecretId) {
       let secretPresent = false
       try { secretPresent = !!(getSecret(planResolution.tokenSecretId) ?? '').trim() } catch { secretPresent = false }
       const decision = planTokenLaunchDecision({
@@ -3624,7 +3630,7 @@ export async function startAgentProcess(name: string, opts: StartOpts = {}): Pro
           claudeConfigDir = isolated
           oauthTokenEnv = ownOauthTokenExport(ownTokenFile)
         }
-      } else if (hasFleetOauthToken()) {
+      } else if (usesMaya || hasFleetOauthToken()) {
         // Token present -> isolation works; any earlier degradation is resolved,
         // so re-arm the one-shot alert for a future token loss.
         resetSharedConfigCollisionAlert()

@@ -1,3 +1,4 @@
+import { mayaEnabled, mayaShellEnv } from '../../scripts/lib/maya.mjs'
 // HOSTINGERRETEST1125: the main agent's custom provider (the Hostinger AI Router, or any other) on the IN-PROCESS
 // respawns. channels.sh puts the provider env into the cold launch (scripts/main-agent-custom-provider.mjs). The
 // dashboard's respawn-pane paths (the hard restart, the --continue resume, the fresh respawn) built their command
@@ -55,7 +56,7 @@ const liveDeps: CustomProviderEnvDeps = {
  */
 export function mainCustomProviderLaunchEnv(cfgDir: string | null, deps: CustomProviderEnvDeps = liveDeps): string {
   const provider = deps.provider()
-  if (!provider) return ''
+  if (!provider) return mayaEnabled ? mayaShellEnv : ''
   // As channels.sh: the config dir only when it exists, so the helper stamps the key approval into the right .claude.json.
   const args = cfgDir && deps.dirExists(cfgDir) ? [cfgDir] : []
   let out: string

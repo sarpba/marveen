@@ -5075,8 +5075,7 @@ async function openAgentDetail(agentName) {
   document.getElementById('agentDetailChStatus').innerHTML = `<span class="tg-status"><span class="tg-dot ${chConnected ? 'connected' : 'disconnected'}"></span>${chConnected ? t('agents.channel.connected') : t('agents.channel.disconnected')}</span>`
 
   // Settings tab - load Ollama + DeepSeek + custom-provider models then set value
-  loadAvailableModels()
-  loadOllamaModels().then(() => {
+  Promise.all([loadAvailableModels(), loadOllamaModels()]).then(() => {
     const sel = document.getElementById('editAgentModel')
     const mv = currentAgent.activeModel || currentAgent.model || 'claude-opus-4-8[1m]'
     const customProviderId = currentAgent.customProvider || null
@@ -5929,6 +5928,15 @@ async function loadAvailableModels() {
     const res = await fetch('/api/models/available')
     if (!res.ok) return
     const data = await res.json()
+    for (const select of [document.getElementById('agentModel'), document.getElementById('editAgentModel')]) {
+      const group = select?.querySelector('.maya-models')
+      if (!group) continue
+      group.hidden = !data.mayaModel
+      select.querySelector('.claude-models').hidden = !!data.mayaModel
+      if (data.mayaModel && group.firstChild?.value !== data.mayaModel) {
+        group.replaceChildren(new Option(data.mayaModel, data.mayaModel))
+      }
+    }
     applyClaudeCliGate(data)
     const deepseekModels = Array.isArray(data.deepseek) ? data.deepseek : []
     const editGroup = document.getElementById('deepseekModelGroup')
@@ -17299,7 +17307,7 @@ async function waitForChannelLive(fetchStatus, delayMs, maxTries) {
 // WIZFLOW809 END waitForChannelLive
 function onboardingCurrentStep(s) {
   if (!s.identityConfirmed) return 1
-  if (!s.claudeAuthPresent || !s.agentsRunning) return 2
+  if ((!s.mayaModel && !s.claudeAuthPresent) || !s.agentsRunning) return 2
   if (!s.channelConfigured) return 3
   if (!s.paired) return 4
   return 0
@@ -17714,6 +17722,11 @@ function onbRouterChoiceHtml(s) {
     + `</div>`
 }
 function onbStep1Html(s) {
+  if (s.mayaModel) {
+    return `<p>Maya · ${escapeHtml(s.mayaModel)}</p>`
+      + (s.agentsRunning ? '' : `<button class="btn-primary btn-compact" id="onbLaunchBtn">${escapeHtml(t('onboarding.step1.launch_btn'))}</button>`)
+      + '<div id="onbMsg" class="onb-msg"></div>'
+  }
   return `<p>${escapeHtml(t('onboarding.step1.desc'))}</p>`
     + (s.claudeAuthPresent
       ? `<p class="onb-ok-line">${escapeHtml(t('onboarding.step1.auth_done'))}</p>`

@@ -772,6 +772,10 @@ PYEOF
 echo -e "  ${GREEN}✓${NC} Claude Code first-run flags pre-set"
 
 INSTALL_STEP="claude-auth"
+MODEL_BACKEND="$(node "$INSTALL_DIR/scripts/maya.mjs" --backend)" || fail "A modellbeállítás nem olvasható."
+if [ "$MODEL_BACKEND" = maya ]; then
+  ok "A modell helyben, a Mayán fut."
+else
 # Step 2b: Claude authentication (kept tolerant -- ha megakad, folytatjuk)
 echo ""
 echo -e "${BOLD}$(_t section_2_macos)${NC}"
@@ -850,6 +854,7 @@ else
   echo -e "    ${DIM}Kimenet: ${CLAUDE_PROBE_OUT:-<ures>}${NC}"
   echo -e "    ${DIM}Tipikus okok: ebben a terminálban nincs Claude-bejelentkezés (pl. SSH-n át), hálózati probléma, régi claude CLI.${NC}"
   echo -e "    ${DIM}Javítás, ha ebből a terminálból használod a claude-ot (pl. a párosításhoz): \`claude /login\` -> \`claude --print \"ping\"\` újra.${NC}"
+fi
 fi
 
 INSTALL_STEP="personal-info"
@@ -1409,6 +1414,14 @@ if [ -n "${MACOS_OAUTH_TOKEN_INPUT:-}" ]; then
   fi
 fi
 
+if [ "$MODEL_BACKEND" = maya ]; then
+  if node "$INSTALL_DIR/scripts/maya.mjs" --check; then
+    INSTALL_AUTH_STATE=OK
+  else
+    INSTALL_AUTH_STATE=BROKEN
+    warn "A Maya próbahívása sikertelen."
+  fi
+else
 # ── Fail-closed auth gate ────────────────────────────────────────────────────
 # Three states; the failure branches must never print the success text.
 INSTALL_AUTH_STATE="BROKEN"
@@ -1478,6 +1491,7 @@ case "$INSTALL_AUTH_STATE" in
     echo -e "    ${BOLD}Javitas most: ${BLUE}bash \"$INSTALL_DIR/scripts/auth.sh\"${NC}"
     ;;
 esac
+fi
 echo -e "  ${GREEN}✓${NC} $(_t macos.dirs_created)"
 
 # SEEDRENDERLITERAL1108 / PERSONARENDERLITERAL1108: the persona renders and the seeding loops below render through the
@@ -2400,7 +2414,9 @@ echo -e "${GREEN}━━━━━━━━━━━━━━━━━━━━━
 
 # The auth verdict is repeated LAST: the closing "next steps" tell the user the
 # bot will answer, which is false when the services have no working credential.
-if [ "${INSTALL_AUTH_STATE:-UNKNOWN}" != "OK" ]; then
+if [ "$MODEL_BACKEND" = maya ] && [ "$INSTALL_AUTH_STATE" != OK ]; then
+  warn "Ellenőrizd a futó Maya modellt: node scripts/maya.mjs --check"
+elif [ "${INSTALL_AUTH_STATE:-UNKNOWN}" != "OK" ]; then
   echo ""
   if [ "${INSTALL_AUTH_STATE:-}" = "UNKNOWN" ]; then
     echo -e "  ${ORANGE}! FIGYELEM: az auth-ot nem sikerult ellenoriznunk.${NC}"

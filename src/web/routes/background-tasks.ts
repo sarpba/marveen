@@ -1,3 +1,4 @@
+import { mayaEnabled, mayaShellEnv } from '../../../scripts/lib/maya.mjs'
 import { randomBytes } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -68,6 +69,7 @@ export async function spawnBackgroundTask(agentId: string, prompt: string): Prom
   const shellCmd = [
     // FLEETVENV923: the fleet venv's bin/ first, as in every agent launch.
     `export PATH="${fleetVenvPathPrefix()}/opt/homebrew/bin:$HOME/.bun/bin:/usr/local/bin:/usr/bin:/bin:$PATH"`,
+    ...(mayaEnabled ? [mayaShellEnv] : []),
     `${CLAUDE} -p "$BG_PROMPT" --output-format text 2>&1`,
   ].join(' && ')
 

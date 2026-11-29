@@ -1,3 +1,4 @@
+import { mayaEnabled, mayaModel } from '../../../scripts/lib/maya.mjs'
 import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { homedir, userInfo } from 'node:os'
@@ -30,7 +31,7 @@ import {
   applyMainRouter, checkRouterKey, HOSTINGER_ROUTER_DEFAULT_MODEL, HOSTINGER_ROUTER_MODELS, resolveRouterModel, routerAuthPresent,
   routerAvailable,
 } from '../hostinger-router.js'
-import { writeAgentAuthMode } from '../agent-config.js'
+import { readAgentCustomProvider, writeAgentAuthMode } from '../agent-config.js'
 import { deleteSecret } from '../vault.js'
 import { isFleetTokenSwap, restartFleetAfterTokenSwap, UNVERIFIED_SWAP_NOTICE } from '../fleet-token-swap-restart.js'
 import { notifyOwner } from '../../notify.js'
@@ -171,7 +172,15 @@ async function noClaudeCredentialYet(): Promise<boolean> {
       try { JSON.parse(raw) } catch { return false }
     }
   }
-  return !(await claudeAuthPresent())
+  return !(await modelConfigured())
+}
+
+function mainUsesMaya(): boolean {
+  return mayaEnabled && !readAgentCustomProvider(MAIN_AGENT_ID)
+}
+
+async function modelConfigured(): Promise<boolean> {
+  return mainUsesMaya() || await claudeAuthPresent()
 }
 
 async function claudeAuthPresent(): Promise<boolean> {
@@ -333,7 +342,7 @@ export async function tryHandleOnboarding(ctx: RouteContext): Promise<boolean> {
 
   // Onboarding state so the frontend knows which step to show.
   if (path === '/api/onboarding/status' && method === 'GET') {
-    const claude = await claudeAuthPresent()
+    const claude = !mainUsesMaya() && await claudeAuthPresent()
     const running = agentsRunning()
     const ch = channelConfigured()
     const pr = paired()
@@ -371,6 +380,7 @@ export async function tryHandleOnboarding(ctx: RouteContext): Promise<boolean> {
       currentAgentName: readEnvValue('BRAND_NAME') || readEnvValue('BOT_NAME') || 'Marveen',
       currentOwnerName: readEnvValue('OWNER_NAME') || '',
       claudeAuthPresent: claude,
+      mayaModel: mainUsesMaya() ? mayaModel : null,
       agentsRunning: running,
       channelConfigured: ch,
       channelLive,
@@ -440,7 +450,7 @@ export async function tryHandleOnboarding(ctx: RouteContext): Promise<boolean> {
       json(res, { error: 'The install language is switched here only in the Docker container. This install chose its language when it was installed.', reason: 'not_docker' }, 409)
       return true
     }
-    if (channelConfigured() && paired() && (await claudeAuthPresent())) {
+    if (channelConfigured() && paired() && (await modelConfigured())) {
       json(res, { error: 'The setup is finished: the install language can only be switched during the setup.', reason: 'onboarding_done' }, 409)
       return true
     }
@@ -560,7 +570,7 @@ export async function tryHandleOnboarding(ctx: RouteContext): Promise<boolean> {
     // Genuine first-run-setup signal: the same probes the wizard gates on.
     // NOT the IDENTITY_CONFIRMED flag -- a pre-wizard-era install lacks that
     // flag while its running session is a live working agent (#758 review).
-    const freshSetup = !(await claudeAuthPresent()) || !channelConfigured() || !paired()
+    const freshSetup = !(await modelConfigured()) || !channelConfigured() || !paired()
     const prevAgentName = readEnvValue('BOT_NAME') || 'Marveen'
     const prevOwnerName = readEnvValue('OWNER_NAME') || ''
     const nameChanged = agentName !== prevAgentName
@@ -766,7 +776,7 @@ export async function tryHandleOnboarding(ctx: RouteContext): Promise<boolean> {
   // Launch the fleet (main-agent channels session). Idempotent: no double-spawn.
   if (path === '/api/onboarding/launch' && method === 'POST') {
     if (agentsRunning()) { json(res, { ok: true, alreadyRunning: true }); return true }
-    if (!(await claudeAuthPresent())) { json(res, { error: 'Eloszor allitsd be a Claude-autentikaciot.', reason: 'no-auth' }, 409); return true }
+    if (!(await modelConfigured())) { json(res, { error: 'Eloszor allitsd be a Claude-autentikaciot.', reason: 'no-auth' }, 409); return true }
     // ONBTMUX1: on a fresh install the channels session does NOT exist yet, and
     // `tmux respawn-pane` (what hardRestartMarveenChannels does on Linux) cannot
     // bring back a session that was never there -- it fails with "respawn-pane
