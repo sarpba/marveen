@@ -1,3 +1,5 @@
+import { mainLocalModelMenu, writeMainLocalModelChoice } from '../main-local-model.js'
+import { mayActAsOwner, refuseOwner } from './auth.js'
 import { existsSync, unlinkSync, copyFileSync, writeFileSync } from 'node:fs'
 import { join, extname } from 'node:path'
 import {
@@ -14,7 +16,7 @@ import { scheduleMainRestartWake, wantsMainRestartWake } from '../restart-wake.j
 import { readFileOr } from '../agent-config.js'
 import { nicknameFor } from '../team-nicknames.js'
 import { parseMultipart } from '../multipart.js'
-import { readBody, json, serveFile } from '../http-helpers.js'
+import { readBody, readBodyOrRefuse, json, serveFile } from '../http-helpers.js'
 import { MAIN_CHANNELS_SESSION } from '../main-agent.js'
 import { readActiveModelFromProjectDir, readContextTokensFromProjectDir } from '../active-model.js'
 import { readAutoRestartConfig } from '../auto-restart-store.js'
@@ -71,6 +73,28 @@ const AVATAR_CORP = 'same-origin'
 
 export async function tryHandleMarveen(ctx: RouteContext, webDir: string): Promise<boolean> {
   const { req, res, path, method } = ctx
+
+  if (path === '/api/marveen/local-model' && method === 'GET') {
+    json(res, mainLocalModelMenu())
+    return true
+  }
+  if (path === '/api/marveen/local-model' && method === 'PUT') {
+    if (!mayActAsOwner(ctx.auth, req)) {
+      refuseOwner(res, "Changing the main agent's local model needs the dashboard login (an owner session).")
+      return true
+    }
+    const raw = await readBodyOrRefuse(req, res)
+    if (!raw) return true
+    let choice: unknown
+    try { choice = JSON.parse(raw.toString())?.choice } catch { /* invalid body */ }
+    if (choice !== 'install' && choice !== 'strata') {
+      json(res, { error: 'Unknown local model selection.' }, 400)
+      return true
+    }
+    writeMainLocalModelChoice(choice)
+    json(res, mainLocalModelMenu())
+    return true
+  }
 
   if (path === '/api/marveen' && method === 'GET') {
     const claudeMd = readFileOr(join(PROJECT_ROOT, 'CLAUDE.md'), '')

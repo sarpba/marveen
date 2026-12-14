@@ -4691,6 +4691,8 @@ function applyMarveenReadonlyMode(readOnly) {
     mainAuthGroup.hidden = !readOnly
     if (readOnly) loadMainAuthPanel()
   }
+  document.getElementById('mainLocalModelGroup').hidden = !readOnly
+  if (readOnly) loadMainLocalModelMenu()
   const note = document.getElementById('marveenReadonlyNote')
   if (note) note.hidden = !readOnly
 }
@@ -5077,7 +5079,10 @@ async function openAgentDetail(agentName) {
   // Settings tab - load Ollama + DeepSeek + custom-provider models then set value
   Promise.all([loadAvailableModels(), loadOllamaModels()]).then(() => {
     const sel = document.getElementById('editAgentModel')
-    const mv = currentAgent.activeModel || currentAgent.model || 'claude-opus-4-8[1m]'
+    const configured = currentAgent.model
+    const mv = configured?.startsWith('strata:') && !currentAgent.customProvider
+      ? configured
+      : currentAgent.activeModel || configured || 'claude-opus-4-8[1m]'
     const customProviderId = currentAgent.customProvider || null
     // The model <select> is one shared element reused per agent. A manual
     // OpenRouter id (or openrouter-auto:tier, or custom model) may not be
@@ -5656,6 +5661,55 @@ document.getElementById('mainAuthApplyBtn').addEventListener('click', async () =
 
 
 
+async function loadMainLocalModelMenu() {
+  const select = document.getElementById('mainLocalModel')
+  const button = document.getElementById('saveMainLocalModelBtn')
+  select.disabled = true
+  button.disabled = true
+  try {
+    const res = await fetch('/api/marveen/local-model')
+    if (!res.ok) throw new Error(t('common.error'))
+    const data = await res.json()
+    const installLabel = data.install ? `${data.install.label} · ${data.install.model}` : t('agents.main_local_model.install')
+    select.replaceChildren(
+      new Option(installLabel, 'install'),
+      new Option(`${data.strata.label} · Qwen 3.8 · ${data.strata.baseUrl}`, 'strata'),
+    )
+    select.value = data.choice
+    select.disabled = false
+    button.disabled = false
+  } catch (err) {
+    showToast(err.message, 'error')
+  }
+}
+
+document.getElementById('saveMainLocalModelBtn').addEventListener('click', async (event) => {
+  const button = event.currentTarget
+  const select = document.getElementById('mainLocalModel')
+  button.disabled = true
+  select.disabled = true
+  let saved = false
+  try {
+    const res = await fetch('/api/marveen/local-model', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ choice: select.value }),
+    })
+    const reply = await readActionReply(res)
+    if (!reply.ok) throw new Error(refusalReason(res, reply.body))
+    saved = true
+    const restarted = await restartMainAgentGated()
+    showToast(t(restarted ? 'agents.main_local_model.restarting' : 'agents.main_local_model.saved'), restarted ? 'success' : 'warn')
+    await loadAgents()
+  } catch (err) {
+    if (saved) showToast(t('agents.main_local_model.saved'), 'warn')
+    showToast(err.message, 'error')
+  } finally {
+    select.disabled = false
+    button.disabled = false
+  }
+})
+
 function postMarveenRestart(force) {
   return force
     ? fetch('/api/marveen/restart', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ force: true }) })
@@ -5931,6 +5985,15 @@ async function loadAvailableModels() {
     for (const select of [document.getElementById('agentModel'), document.getElementById('editAgentModel')]) {
       const group = select?.querySelector('.maya-models')
       if (!group) continue
+      const strataGroup = select.querySelector('.strata-models')
+      if (strataGroup) {
+        strataGroup.hidden = !data.strataModel
+        if (data.strataModel && strataGroup.firstChild?.value !== data.strataModel.id) {
+          const option = new Option(data.strataModel.label, data.strataModel.id)
+          option.title = data.strataModel.baseUrl
+          strataGroup.replaceChildren(option)
+        }
+      }
       group.hidden = !data.mayaModel
       select.querySelector('.claude-models').hidden = !!data.mayaModel
       if (data.mayaModel && group.firstChild?.value !== data.mayaModel) {
@@ -6787,7 +6850,8 @@ document.getElementById('saveModelBtn').addEventListener('click', async () => {
       else showToast(t('agents.restart_failed'), 'error')
       return
     }
-    startModelRestartPolling(name, newModel, triggeredAt)
+    const activeModel = !isCustom && newModel.startsWith('strata:') ? newModel.slice('strata:'.length) : newModel
+    startModelRestartPolling(name, activeModel, triggeredAt)
   } catch { showToast(t('common.error_save'), 'error') }
 })
 
@@ -17307,7 +17371,7 @@ async function waitForChannelLive(fetchStatus, delayMs, maxTries) {
 // WIZFLOW809 END waitForChannelLive
 function onboardingCurrentStep(s) {
   if (!s.identityConfirmed) return 1
-  if ((!s.mayaModel && !s.claudeAuthPresent) || !s.agentsRunning) return 2
+  if ((!s.localModel && !s.mayaModel && !s.claudeAuthPresent) || !s.agentsRunning) return 2
   if (!s.channelConfigured) return 3
   if (!s.paired) return 4
   return 0
@@ -17722,8 +17786,9 @@ function onbRouterChoiceHtml(s) {
     + `</div>`
 }
 function onbStep1Html(s) {
-  if (s.mayaModel) {
-    return `<p>Maya · ${escapeHtml(s.mayaModel)}</p>`
+  if (s.localModel || s.mayaModel) {
+    const model = s.localModel || { label: 'Maya', model: s.mayaModel }
+    return `<p>${escapeHtml(model.label)} · ${escapeHtml(model.model)}</p>`
       + (s.agentsRunning ? '' : `<button class="btn-primary btn-compact" id="onbLaunchBtn">${escapeHtml(t('onboarding.step1.launch_btn'))}</button>`)
       + '<div id="onbMsg" class="onb-msg"></div>'
   }

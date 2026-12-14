@@ -1,4 +1,4 @@
-import { mayaEnabled, mayaModel } from '../../../scripts/lib/maya.mjs'
+import { mainLocalModel } from '../main-local-model.js'
 import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { homedir, userInfo } from 'node:os'
@@ -31,7 +31,7 @@ import {
   applyMainRouter, checkRouterKey, HOSTINGER_ROUTER_DEFAULT_MODEL, HOSTINGER_ROUTER_MODELS, resolveRouterModel, routerAuthPresent,
   routerAvailable,
 } from '../hostinger-router.js'
-import { readAgentCustomProvider, writeAgentAuthMode } from '../agent-config.js'
+import { writeAgentAuthMode } from '../agent-config.js'
 import { deleteSecret } from '../vault.js'
 import { isFleetTokenSwap, restartFleetAfterTokenSwap, UNVERIFIED_SWAP_NOTICE } from '../fleet-token-swap-restart.js'
 import { notifyOwner } from '../../notify.js'
@@ -175,12 +175,8 @@ async function noClaudeCredentialYet(): Promise<boolean> {
   return !(await modelConfigured())
 }
 
-function mainUsesMaya(): boolean {
-  return mayaEnabled && !readAgentCustomProvider(MAIN_AGENT_ID)
-}
-
 async function modelConfigured(): Promise<boolean> {
-  return mainUsesMaya() || await claudeAuthPresent()
+  return mainLocalModel() !== null || await claudeAuthPresent()
 }
 
 async function claudeAuthPresent(): Promise<boolean> {
@@ -342,7 +338,8 @@ export async function tryHandleOnboarding(ctx: RouteContext): Promise<boolean> {
 
   // Onboarding state so the frontend knows which step to show.
   if (path === '/api/onboarding/status' && method === 'GET') {
-    const claude = !mainUsesMaya() && await claudeAuthPresent()
+    const localModel = mainLocalModel()
+    const claude = !localModel && await claudeAuthPresent()
     const running = agentsRunning()
     const ch = channelConfigured()
     const pr = paired()
@@ -380,7 +377,8 @@ export async function tryHandleOnboarding(ctx: RouteContext): Promise<boolean> {
       currentAgentName: readEnvValue('BRAND_NAME') || readEnvValue('BOT_NAME') || 'Marveen',
       currentOwnerName: readEnvValue('OWNER_NAME') || '',
       claudeAuthPresent: claude,
-      mayaModel: mainUsesMaya() ? mayaModel : null,
+      mayaModel: localModel?.label === 'Maya' ? localModel.model : null,
+      localModel,
       agentsRunning: running,
       channelConfigured: ch,
       channelLive,

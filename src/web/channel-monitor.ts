@@ -1,4 +1,5 @@
-import { mayaEnabled, mayaModel, mayaShellEnv } from '../../scripts/lib/maya.mjs'
+import { readMainLocalModelChoice } from './main-local-model.js'
+import { mayaEnabled, mayaModel, strataModel } from '../../scripts/lib/maya.mjs'
 import { tmuxStderr } from './tmux-stderr.js'
 import { writeMainExtraPluginsSettings } from './main-extra-plugins-settings.js'
 import { decideSkipTrace, decideMenuPassTrace, type SkipTraceState } from './monitor-trace.js'
@@ -1085,6 +1086,7 @@ function readEnvValue(projectRoot: string, key: string): string {
 // the constant the shell path reads out of dist/config-registry.js), so this
 // resolver can no longer return empty while a distribution default exists.
 export function readConfiguredMainModel(projectRoot: string = PROJECT_ROOT): string {
+  if (readMainLocalModelChoice() === 'strata') return strataModel
   if (mayaEnabled) return readAgentCustomProvider(MAIN_AGENT_ID) ? readAgentModel(MAIN_AGENT_ID) : mayaModel
   return readConfiguredClaudeModel(projectRoot)
 }
@@ -1241,7 +1243,7 @@ export function buildMainSessionRespawnCmd(opts: {
     ? mainGromzoSlug(opts.mainAgentId ?? MAIN_AGENT_ID)
     : null
   const channelsList = [primary, ...extras]
-    .filter(p => p && !(opts.customProviderEnv === mayaShellEnv
+    .filter(p => p && !(opts.customProviderEnv?.endsWith(' && export MARVEEN_LOCAL_TELEGRAM_INBOX=1')
       && opts.channelStateEnv.name === 'TELEGRAM_STATE_DIR' && p === 'telegram@claude-plugins-official'))
     .map(p => `plugin:${p}`)
   const gromzoToken = gromzoSlug ? gromzoTokenExport(opts.gromzoTokenFile !== undefined ? opts.gromzoTokenFile : gromzoTokenFile(gromzoSlug)) : ''

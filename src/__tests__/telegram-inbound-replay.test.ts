@@ -627,7 +627,7 @@ function setupAgent(root: string, agent: string, fx: AgentFixture): void {
 
 function makeDeps(root: string, over: Partial<ReplayDeps> = {}) {
   const enqueued: { agent: string; content: string }[] = []
-  const deps: ReplayDeps = {
+  const deps: Partial<ReplayDeps> = {
     now: () => NOW,
     enabled: () => true,
     listAgents: () => ['agent-a'],
@@ -915,6 +915,15 @@ describe('replayMissedInbound', () => {
     const out = await replayMissedInbound(deps, true)
     expect(Object.fromEntries(out.map(e => [e.messageId, e.result]))).toEqual({ '42': 'replayed', '43': 'chat-not-allowed' })
     expect(enqueued[0].content).toContain(`user_id="${DM}" forwarded="1"`)
+  })
+
+  it('delivers paired Telegram messages directly to an eligible local sub-agent', async () => {
+    quietLogger()
+    const root = tmpRoot()
+    setupAgent(root, 'agent-a', { evidence: [evidenceLine(DM, '41', 'hello', NOW - 100)] })
+    const { deps, enqueued } = makeDeps(root, { acceptsAgent: name => name === 'agent-a' })
+    expect(await replayMissedInbound(deps, true)).toMatchObject([{ agent: 'agent-a', messageId: '41', result: 'replayed' }])
+    expect(enqueued[0].agent).toBe('agent-a')
   })
 
   it('7h: disabled returns [] and reads nothing', async () => {

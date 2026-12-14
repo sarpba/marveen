@@ -33,6 +33,7 @@
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { homedir } from 'node:os'
+import { readMainModelChoice, strataShellEnv } from './lib/maya.mjs'
 import { existsSync, readFileSync, writeFileSync, renameSync, writeSync } from 'node:fs'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
@@ -52,6 +53,11 @@ const projectRoot = join(__dirname, '..')
 // MARVEEN_PREFIX_FD is the name #3138 shipped. It is still read for the update window: a dashboard that was built
 // before the rename and not yet restarted sends it (runCustomProviderHelper). No caller in this tree sends it.
 const CONTRACT_FD = process.env.MARVEEN_CONTRACT_FD === '3' || process.env.MARVEEN_PREFIX_FD === '3' ? 3 : 1
+
+if (readMainModelChoice() === 'strata') {
+  writeSync(CONTRACT_FD, strataShellEnv + ' && ')
+  process.exit(0)
+}
 
 // Top-level imports are guarded so a stale or partially-built dist never turns
 // into an unconditional channel abort. If any module fails to load and no

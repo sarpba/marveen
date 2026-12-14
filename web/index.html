@@ -2645,6 +2645,7 @@
             <select id="agentModel">
               <option value="inherit" data-i18n="agents.model.inherit">Öröklött (alapértelmezett)</option>
               <optgroup label="Maya" class="maya-models" hidden></optgroup>
+              <optgroup label="Strata" class="strata-models" hidden></optgroup>
               <optgroup class="claude-models" label="☁️ Claude (felhő)">
                 <option value="claude-fable-5-2" data-i18n="agents.model.fable52">Fable 5.2 (legújabb Fable)</option>
                 <option value="claude-fable-5-1" data-i18n="agents.model.fable51">Fable 5.1</option>
@@ -2847,6 +2848,7 @@
             <label for="editAgentModel" data-i18n="agents.detail.model_label">Modell</label>
             <select id="editAgentModel">
               <optgroup label="Maya" class="maya-models" hidden></optgroup>
+              <optgroup label="Strata" class="strata-models" hidden></optgroup>
               <optgroup class="claude-models" label="☁️ Claude (felhő)">
                 <option value="claude-fable-5-2" data-i18n="agents.model.fable52">Fable 5.2 (legújabb Fable)</option>
                 <option value="claude-fable-5-1" data-i18n="agents.model.fable51">Fable 5.1</option>
@@ -2886,6 +2888,11 @@
               <span data-i18n="agents.deepseek_hint_pre">DeepSeek-V4-Pro nincs konfigurálva.</span> <a href="#" id="deepseekConfigLink" data-i18n="agents.deepseek_link">API kulcs hozzáadása</a> <span data-i18n="agents.deepseek_hint_post">a Vault oldalon.</span>
             </small>
             <div id="modelSuggestionResult" style="display:none;margin-top:8px;font-size:12.5px;padding:8px 10px;border-radius:6px;background:var(--surface-hover);color:var(--text-muted)"></div>
+          </div>
+          <div class="form-group" id="mainLocalModelGroup" hidden>
+            <label for="mainLocalModel" data-i18n="agents.main_local_model.label">A fő ágens helyi modellje</label>
+            <select id="mainLocalModel" disabled></select>
+            <button class="btn-secondary btn-compact agent-save-section" id="saveMainLocalModelBtn" disabled data-i18n="common.btn.save">Mentés</button>
           </div>
           <div class="form-group" id="autoRestartGroup">
             <label data-i18n="agents.settings.auto_restart_label">Automatikus újraindítás</label>

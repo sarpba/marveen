@@ -1,10 +1,11 @@
 #!/usr/bin/env node
-import { mayaEnabled, mayaBaseUrl, mayaModel, mayaShellEnv } from './lib/maya.mjs'
+import { mayaEnabled, mayaBaseUrl, mayaModel, mayaShellEnv, readMainModelChoice, strataModel } from './lib/maya.mjs'
 
 if (process.argv[2] === '--backend') {
   process.stdout.write(mayaEnabled ? 'maya' : 'anthropic')
 } else if (process.argv[2] === '--model') {
-  if (mayaEnabled) process.stdout.write(mayaModel)
+  if (readMainModelChoice() === 'strata') process.stdout.write(strataModel)
+  else if (mayaEnabled) process.stdout.write(mayaModel)
 } else if (process.argv[2] === '--shell') {
   if (mayaEnabled) process.stdout.write(mayaShellEnv)
 } else if (process.argv[2] === '--check') {

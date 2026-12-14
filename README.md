@@ -1,5 +1,14 @@
 # Marveen
 
+## Eltérések az eredeti Marveentől
+
+Az összefoglaló az eredeti Marveen alapértelmezett `develop` ágához (`85945060`) viszonyít.
+
+- **Maya alapértelmezés.** A fő ágens, a Maya-modellt használó alágensek és a háttérmunkások a `127.0.0.1:8079` címen futó helyi DeepSeek-modellhez kapcsolódnak a Claude Code klienssel. A helyi modellhez nem kell Anthropic-bejelentkezés vagy API-kulcs. A végpont és a modell a `.env` fájlban állítható. [Helyi modellbeállítások](#helyi-modell-maya)
+- **Strata választható ágensenként.** A dashboardon a fő ágenshez és az alágensekhez is kiválasztható a **Strata · Qwen 3.8** a `localhost:8080` végponton. A beállítás az érintett ágens újraindításakor lép életbe. [Modellválasztás](#helyi-modell-maya)
+- **Telegram a helyi modellekkel.** A Telegram-bővítmény kezeli a párosítást és a válaszokat. A Marveen saját üzenetsora adja át az engedélyezett szöveges üzeneteket a Maya vagy Strata modellen futó fő ágensnek és a Stratát használó helyi Telegram-alágenseknek. [Csatornák](docs/channels.md)
+- **Telepítés helyi modellhez.** A Linux- és macOS-telepítő Maya módban a helyi modellkapcsolatot ellenőrzi. A Docker Compose a gazdagépen futó Mayához kapcsolódik. A korábbi Anthropic-mód a `MARVEEN_MODEL_BACKEND=anthropic` beállítással választható. [Telepítés](#telepítés)
+
 ![Marveen Banner](banner.png)
 
 [![Node.js](https://img.shields.io/badge/Node.js-20+-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
@@ -78,6 +87,10 @@ node scripts/maya.mjs --check
 ```
 
 Ha másik modellt töltesz be a Mayán, írd a `/v1/models` által visszaadott azonosítót a `.env` fájl `MAYA_MODEL` mezőjébe. A `MAYA_BASE_URL` a kiszolgáló gyökércíme. Konténerből vagy távoli ágensből annak a gépnek az elérhető címét add meg, amelyiken a Maya fut. A módosításokat a dashboard és az ágensmunkamenetek újraindításkor olvassák be.
+
+A fő ágens modelljét az **Ágensek → fő ágens → Beállítások → A fő ágens helyi modellje** menüben választhatod ki. A **Strata · Qwen 3.8** opció a `http://localhost:8080` végpontot használja. A kiválasztott modell a fő ágens újraindításakor lép életbe.
+
+Az alágenseknél a **Strata · Qwen 3.8** az új ágens űrlapján és a meglévő ágens **Beállítások → Modell** listájában választható.
 
 ## Telepítés
 

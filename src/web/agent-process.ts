@@ -1,4 +1,4 @@
-import { mayaEnabled, mayaModel, mayaShellEnv } from '../../scripts/lib/maya.mjs'
+import { mayaEnabled, mayaModel, mayaShellEnv, strataModel, strataModelChoice, strataShellEnv } from '../../scripts/lib/maya.mjs'
 import { CHANNEL_TOKEN_UNSET, codexRelayDir } from './agent-engine.js'
 import { existsSync, readFileSync, mkdirSync, writeFileSync, readdirSync, lstatSync, symlinkSync, rmSync, realpathSync, renameSync, statSync, chmodSync, mkdtempSync, unlinkSync, readlinkSync, openSync, fstatSync, readSync, closeSync, fchmodSync, constants, constants as fsConstants } from 'node:fs'
 import { encodeClaudeProjectDir, projectDirHasSession } from '../claude-project-dir.js'
@@ -2042,7 +2042,12 @@ export function shSingleQuote(value: string): string {
  * amit a hivo a `launchSecretRef`-fel allit elo. Egy jovobeli ag, ami megint az erteket akarna
  * beirni, eloszor a PARAMETER TIPUSAT kellene visszaallitsa -- az pedig latszik a review-ban.
  */
-export type ProviderKind = 'maya' | 'claude' | 'deepseek' | 'minimax' | 'openrouter' | 'ollama' | 'custom'
+export type ProviderKind = 'strata' | 'maya' | 'claude' | 'deepseek' | 'minimax' | 'openrouter' | 'ollama' | 'custom'
+
+function builtInLocalProvider(model: string): string {
+  if (model === strataModelChoice) return strataShellEnv
+  return mayaEnabled && model === mayaModel ? mayaShellEnv : ''
+}
 
 export function resolveProviderEnv(
   model: string,
@@ -2079,9 +2084,8 @@ export function resolveProviderEnv(
       exportsStr: `export ANTHROPIC_BASE_URL="${customProviderDef.baseUrl}" && ${headerExport}export ANTHROPIC_MODEL=${shSingleQuote(model)} && `,
     }
   }
-  if (mayaEnabled && model === mayaModel) {
-    return { provider: 'maya', exportsStr: mayaShellEnv + ' && ' }
-  }
+  const local = builtInLocalProvider(model)
+  if (local) return { provider: local === strataShellEnv ? 'strata' : 'maya', exportsStr: local + ' && ' }
   const isClaude = model.startsWith('claude-')
   const isDeepseek = model.startsWith('deepseek-')
   const isMinimax = model.startsWith('minimax-')
@@ -2587,8 +2591,10 @@ function startRemoteAgentProcess(
   }
 
   const model = readAgentModel(name)
-  const remoteLaunch = buildRemoteLaunchCommand({ workdir, model, continue: hasPriorSession })
-  const cmd = mayaEnabled && !readAgentCustomProvider(name) && model === mayaModel ? mayaShellEnv + ' && ' + remoteLaunch : remoteLaunch
+  const env = readAgentCustomProvider(name) ? '' : builtInLocalProvider(model)
+  const apiModel = env === strataShellEnv ? strataModel : model
+  const remoteLaunch = buildRemoteLaunchCommand({ workdir, model: apiModel, continue: hasPriorSession })
+  const cmd = env ? env + ' && ' + remoteLaunch : remoteLaunch
 
   try {
     runTmux(host, ['new-session', '-d', '-s', session, cmd], { timeout: 10000 })
@@ -2983,8 +2989,9 @@ export async function startAgentProcess(name: string, opts: StartOpts = {}): Pro
   // branch below runs exactly as before.
   const resolvedModel = resolveAgentModelDetailed(name)
   const customProviderId = readAgentCustomProvider(name)
-  const usesMaya = mayaEnabled && !customProviderId && resolvedModel.model === mayaModel
-  const ownOauth = usesMaya ? { kind: 'unset' as const } : decideOwnOauthToken({
+  const usesLocalModel = !customProviderId && builtInLocalProvider(resolvedModel.model) !== ''
+  const usesStrata = !customProviderId && resolvedModel.model === strataModelChoice
+  const ownOauth = usesLocalModel ? { kind: 'unset' as const } : decideOwnOauthToken({
     rawConfigJson: readFileOr(join(dir, 'agent-config.json'), '{}'),
     isMainAgent: name === MAIN_AGENT_ID,
     isRemote: !!(remote.host && remote.workdir),
@@ -3051,7 +3058,7 @@ export async function startAgentProcess(name: string, opts: StartOpts = {}): Pro
   // and without the flag). Runs before launch so a valid setup-token retires
   // the rotating ~/.claude/.credentials.json; idempotent, so calling it per
   // start also self-heals if Claude Code recreates the file on a refresh.
-  if (!usesMaya) renameSharedCredentialsIfSafe(claudeBin())
+  if (!usesLocalModel) renameSharedCredentialsIfSafe(claudeBin())
 
   // Shared-root agents park on the first-run "Select login method" picker when
   // ~/.claude.json lost hasCompletedOnboarding (2026-07-15 bootcamp incident);
@@ -3190,9 +3197,9 @@ export async function startAgentProcess(name: string, opts: StartOpts = {}): Pro
     // (weekly-refreshed); a concrete OpenRouter id (contains '/') passes through.
     // Skip this resolution entirely for custom providers -- their model ids go
     // verbatim to the custom endpoint and have no openrouter-auto semantics.
-    const model = usesMaya || isCustom ? rawModel : resolveOpenRouterModel(rawModel)
+    const model = usesLocalModel || isCustom ? rawModel : resolveOpenRouterModel(rawModel)
     const authMode = readAgentAuthMode(name)
-    const isClaude = !usesMaya && !isCustom && model.startsWith('claude-')
+    const isClaude = !usesLocalModel && !isCustom && model.startsWith('claude-')
     // 2fb86ef2 backstop: the decision above already refused a custom-provider or
     // non-Claude agent with its own token. Re-checked on the launcher's own
     // isClaude, so a drift between the two predicates refuses instead of
@@ -3519,7 +3526,7 @@ export async function startAgentProcess(name: string, opts: StartOpts = {}): Pro
     // launch: the agent either runs on the plan's own token in its isolated
     // dir, or is not started at all -- never on the fleet token in silence.
     let planToken: { secretId: string; statusPath: string } | null = null
-    if (!usesMaya && planResolution.tokenSecretId) {
+    if (!usesLocalModel && planResolution.tokenSecretId) {
       let secretPresent = false
       try { secretPresent = !!(getSecret(planResolution.tokenSecretId) ?? '').trim() } catch { secretPresent = false }
       const decision = planTokenLaunchDecision({
@@ -3630,7 +3637,7 @@ export async function startAgentProcess(name: string, opts: StartOpts = {}): Pro
           claudeConfigDir = isolated
           oauthTokenEnv = ownOauthTokenExport(ownTokenFile)
         }
-      } else if (usesMaya || hasFleetOauthToken()) {
+      } else if (usesLocalModel || hasFleetOauthToken()) {
         // Token present -> isolation works; any earlier degradation is resolved,
         // so re-arm the one-shot alert for a future token loss.
         resetSharedConfigCollisionAlert()
@@ -3875,8 +3882,23 @@ export async function startAgentProcess(name: string, opts: StartOpts = {}): Pro
     // AGENTEXTRACH1006: the extras ride the SAME --channels list (a plugin that
     // is loaded but not listed delivers nothing). With the telegram mcp.json
     // path the primary is absent from the list and only the extras remain.
-    const primaryChannel = hasChannel && !useMcpJsonForChannel ? `plugin:${provider.pluginId}` : ''
-    const channelList = (primaryChannel + extraLaunch.channelArgs).trim()
+    // Strata gets Telegram through the local inbox. Keep the plugin loaded for reply tools.
+    const telegramViaInbox = usesStrata && !SUBAGENT_INBOX_TEE
+    if (telegramViaInbox && ((hasChannel && agentProvider === 'telegram') || extraLaunch.providers.includes('telegram'))) {
+      try {
+        execFileSync('python3', [join(PROJECT_ROOT, 'scripts', 'patch-telegram-plugin.py')], {
+          env: { ...process.env, CLAUDE_CONFIG_DIR: claudeConfigDir ?? join(homedir(), '.claude') },
+          timeout: 5000,
+          stdio: 'ignore',
+        })
+      } catch (err) {
+        logger.warn({ name, err }, 'Could not patch the Telegram plugin for local inbox delivery')
+      }
+    }
+    const primaryChannel = hasChannel && !useMcpJsonForChannel && !(telegramViaInbox && agentProvider === 'telegram') ? `plugin:${provider.pluginId}` : ''
+    const channelList = [primaryChannel, ...extraLaunch.channelArgs.trim().split(' ')]
+      .filter(channel => channel && !(telegramViaInbox && channel === `plugin:${CHANNEL_PLUGIN_IDS.telegram}`))
+      .join(' ')
     const channelFlag = channelList ? `--channels ${channelList}` : ''
     // Channel-plugin MCP-registration guard (2026-06-23): the telegram/slack/etc.
     // channel plugin registers as a stdio MCP server loaded via --channels. Claude
@@ -3946,7 +3968,8 @@ export async function startAgentProcess(name: string, opts: StartOpts = {}): Pro
     // FLEETVENV923: the fleet venv's bin/ goes FIRST so its python3 beats the
     // Homebrew one that carries no packages.
     const venvPathPrefix = fleetVenvPathPrefix()
-    const buildLaunchCmd = (launchCwd: string) => `${umaskPrefix}export PATH="${venvPathPrefix}/opt/homebrew/bin:$HOME/.bun/bin:/usr/local/bin:/usr/bin:/bin:$PATH" && ${unsetTokens} && ${stateFence}${autoUpdaterEnv}${byoUnsetEnv}${promptSuggestionEnv}${mcpEnv}${channelSetup}${apiKeyEnv}${claudeConfigEnv}${helperTokenEnvPiece}${agentEgressEnv}${oauthTokenEnv}${providerEnv}${stateObserverEnv}${codeModeEnv}cd "${launchCwd}" && ${claudeBin()} ${continueFlag}${skipFlag}--model ${shSingleQuote(model)}${disallowedToolsFlag()} ${channelFlag}${worksourceFlags}${bashSandboxFlag}`.trimEnd()
+    const modelFlag = usesStrata ? '' : `--model ${shSingleQuote(model)}`
+    const buildLaunchCmd = (launchCwd: string) => `${umaskPrefix}export PATH="${venvPathPrefix}/opt/homebrew/bin:$HOME/.bun/bin:/usr/local/bin:/usr/bin:/bin:$PATH" && ${unsetTokens} && ${stateFence}${autoUpdaterEnv}${byoUnsetEnv}${promptSuggestionEnv}${mcpEnv}${channelSetup}${apiKeyEnv}${claudeConfigEnv}${helperTokenEnvPiece}${agentEgressEnv}${oauthTokenEnv}${providerEnv}${stateObserverEnv}${codeModeEnv}cd "${launchCwd}" && ${claudeBin()} ${continueFlag}${skipFlag}${modelFlag}${disallowedToolsFlag()} ${channelFlag}${worksourceFlags}${bashSandboxFlag}`.trimEnd()
     // The agent's own target: for a per-user agent this is what makes the whole
     // session (and every process inside it) belong to that uid. Passing null here
     // silently started it as the router's user -- measured 2026-08-19: the start

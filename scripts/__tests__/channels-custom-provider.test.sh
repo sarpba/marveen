@@ -61,8 +61,9 @@ trap 'rm -rf "$root"' EXIT
 
 # Copy dist/ and the helper script.
 cp -r "$INSTALL_DIR/dist" "$root/dist"
-mkdir -p "$root/scripts"
+mkdir -p "$root/scripts/lib"
 cp "$REAL_HELPER" "$root/scripts/main-agent-custom-provider.mjs"
+cp "$INSTALL_DIR/scripts/lib/maya.mjs" "$root/scripts/lib/maya.mjs"
 
 # Explicit MAIN_AGENT_ID so the test never depends on the real .env.
 TEST_AGENT="testprovider"
@@ -110,6 +111,18 @@ if [ -z "$GOT_OUT" ] && [ "$GOT_RC" -eq 0 ]; then
 else
   fail "no customProvider -> exit 0, no output" "exit=0, stdout=empty" "exit=$GOT_RC, stdout='$GOT_OUT'"
 fi
+
+# Explicit local model selection is resolved before any custom-provider lookup.
+printf '%s\n' '{"choice":"strata"}' > "$root/store/main-local-model.json"
+run '{"customProvider":"ghost"}' ''
+if [ "$GOT_RC" -eq 0 ] && [[ "$GOT_OUT" == *"ANTHROPIC_BASE_URL='http://localhost:8080'"* ]] \
+  && [[ "$GOT_OUT" == *"ANTHROPIC_MODEL='qwen3.8-"* ]] \
+  && [[ "$GOT_OUT" == *"MARVEEN_LOCAL_TELEGRAM_INBOX=1"* ]]; then
+  pass "Strata selection uses the local endpoint, model and Telegram queue"
+else
+  fail "Strata selection" "Strata environment" "exit=$GOT_RC, stdout='$GOT_OUT'"
+fi
+rm "$root/store/main-local-model.json"
 
 # 2. customProvider set but provider not in store -> exit 1, empty stdout
 run '{"customProvider":"ghost","model":"oc/test"}' '{"providers":[]}'

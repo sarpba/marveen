@@ -1,5 +1,5 @@
 /**
- * The main Maya session receives Telegram text through the message queue.
+ * Local model sessions receive Telegram text through the message queue.
  * The Telegram plugin still owns polling and pairing and writes the messages
  * it accepts to its evidence log.
  *
@@ -44,15 +44,16 @@
 import { lstatSync, readFileSync } from 'node:fs'
 import { readdir, readFile, stat } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, sep } from 'node:path'
-import { mayaEnabled } from '../../scripts/lib/maya.mjs'
+import { strataModelChoice } from '../../scripts/lib/maya.mjs'
+import { mainLocalModel } from './main-local-model.js'
 import { logger } from '../logger.js'
-import { PROJECT_ROOT, MAIN_AGENT_ID, CHANNEL_PROVIDER } from '../config.js'
+import { PROJECT_ROOT, MAIN_AGENT_ID, CHANNEL_PROVIDER, SUBAGENT_INBOX_TEE } from '../config.js'
 import { isSettingOn } from '../setting-flag.js'
 import { channelStateDir } from '../channel-provider.js'
 import { buildHandoffContent } from '../channel-coordinator.js'
 import { COORDINATOR_AGENT_ID } from '../channel-coordinator/ingest.js'
 import { createAgentMessage, hasAgentMessageContaining } from '../db.js'
-import { agentDir, listAgentNames, readAgentCustomProvider } from './agent-config.js'
+import { agentDir, listAgentNames, readAgentCustomProvider, readAgentEngineConfigSafe, readAgentExtraChannels, readAgentModel, readAgentRemoteConfig } from './agent-config.js'
 import { isAgentRunning, resolveAgentProvider, sessionExistsOnHost } from './agent-process.js'
 import { MAIN_CHANNELS_SESSION } from './main-agent.js'
 import { transcriptDirsFor as intakeTranscriptDirsFor } from './channel-intake-monitor.js'
@@ -67,7 +68,7 @@ export const REPLAY_GRACE_MS = 45 * 1000
 
 const CHECK_INTERVAL_MS = 60 * 1000
 const INITIAL_DELAY_MS = 90 * 1000
-const MAYA_INBOX_INTERVAL_MS = 2_000
+const LOCAL_INBOX_INTERVAL_MS = 2_000
 // File mtimes and the plugin's Date.now() come from different writers; a
 // transcript touched this much before the evidence line may still hold the turn.
 const MTIME_SLACK_MS = 2000
@@ -98,6 +99,7 @@ export interface ReplayDeps {
   enabled: () => boolean
   listAgents: () => string[]
   isTelegramAgent: (name: string) => boolean
+  acceptsAgent: (name: string) => boolean
   isRunning: (name: string) => boolean
   stateDirFor: (name: string) => string
   /** The state files replay reads may be trusted (stateFilesTrustedIn); false skips the agent. */
@@ -181,7 +183,7 @@ export function allowedChatIds(stateDir: string): Set<string> | null {
 }
 
 /** Recheck the current pairing. The plugin writes evidence only after its own gate accepted the update. */
-function stillAllowedForMain(access: Record<string, unknown>, e: EvidenceEntry): boolean {
+function stillAllowedForLocalInbox(access: Record<string, unknown>, e: EvidenceEntry): boolean {
   if (access.dmPolicy === 'disabled') return false
   if (!Number.isSafeInteger(Number(e.chatId)) || Number(e.chatId) === 0) return false
   if (e.senderId !== undefined && (!Number.isSafeInteger(Number(e.senderId)) || Number(e.senderId) <= 0)) return false
@@ -335,16 +337,16 @@ export async function scanTranscripts(dirs: string[], entries: EvidenceEntry[]):
  * native message. The text is neutralized there, no second <channel> tag can be
  * formed from it.
  */
-export function buildReplayContent(e: EvidenceEntry, mayaMain = false): string {
+export function buildReplayContent(e: EvidenceEntry, localDelivery = false): string {
   return buildHandoffContent({
     kind: 'message',
     chat_id: Number(e.chatId),
-    user_id: mayaMain ? Number(e.senderId ?? e.chatId) : null,
+    user_id: localDelivery ? Number(e.senderId ?? e.chatId) : null,
     username: null,
     message_id: Number(e.messageId),
-    content: mayaMain ? e.text.replace(/[\u200b\u202a-\u202e\u2060-\u2069\ufeff\u{e0000}-\u{e007f}]/gu, '') : e.text,
+    content: localDelivery ? e.text.replace(/[\u200b\u202a-\u202e\u2060-\u2069\ufeff\u{e0000}-\u{e007f}]/gu, '') : e.text,
     tg_date: Math.floor(e.at / 1000),
-    meta: mayaMain ? { forwarded: e.forwarded !== false } : undefined,
+    meta: localDelivery ? { forwarded: e.forwarded !== false } : undefined,
   }, false)
 }
 
@@ -357,11 +359,12 @@ export function resetReplayState(): void {
   settled.clear()
 }
 
-function resolveDeps(over?: Partial<ReplayDeps>): ReplayDeps {
+function resolveDeps(over: Partial<ReplayDeps> | undefined, localDelivery: boolean): ReplayDeps {
   const d: ReplayDeps = {
     now: () => Date.now(),
     enabled: () => isSettingOn('TELEGRAM_INBOUND_REPLAY_ENABLED'),
     listAgents: () => listAgentNames(),
+    acceptsAgent: localDelivery ? name => name === MAIN_AGENT_ID : name => name !== MAIN_AGENT_ID && !usesStrataInbox(name),
     // resolveAgentProvider, not the raw per-agent field: an agent without a
     // channelProvider in its agent-config.json runs on the install's provider.
     isTelegramAgent: name => resolveAgentProvider(name) === 'telegram',
@@ -382,8 +385,8 @@ function resolveDeps(over?: Partial<ReplayDeps>): ReplayDeps {
 }
 
 /** One tick: the outcome for every message that was decided or looked at this time. */
-export async function replayMissedInbound(deps?: Partial<ReplayDeps>, mayaMain = false): Promise<ReplayOutcome[]> {
-  const d = resolveDeps(deps)
+export async function replayMissedInbound(deps?: Partial<ReplayDeps>, localDelivery = false): Promise<ReplayOutcome[]> {
+  const d = resolveDeps(deps, localDelivery)
   if (!d.enabled()) return []
   const now = d.now()
   for (const [k, at] of settled) {
@@ -392,9 +395,9 @@ export async function replayMissedInbound(deps?: Partial<ReplayDeps>, mayaMain =
 
   const outcomes: ReplayOutcome[] = []
   for (const agent of d.listAgents()) {
-    if ((agent === MAIN_AGENT_ID) !== mayaMain) continue
     try {
-      if (!d.isTelegramAgent(agent) || (!mayaMain && !d.isRunning(agent))) continue
+      if (!d.acceptsAgent(agent)) continue
+      if (!d.isTelegramAgent(agent) || (!localDelivery && !d.isRunning(agent))) continue
       const stateDir = d.stateDirFor(agent)
       // Checked on the files, not on the agent's config: an agent under its own
       // OS user may be able to write that config too.
@@ -404,12 +407,12 @@ export async function replayMissedInbound(deps?: Partial<ReplayDeps>, mayaMain =
       }
       const fresh = readEvidence(stateDir).filter(e =>
         now - e.at <= REPLAY_LOOKBACK_MS
-        && now - e.at >= (mayaMain ? 0 : REPLAY_GRACE_MS)
+        && now - e.at >= (localDelivery ? 0 : REPLAY_GRACE_MS)
         && !settled.has(`${agent}|${e.chatId}|${e.messageId}`))
-      if (fresh.length === 0 || (mayaMain && !d.isRunning(agent))) continue
+      if (fresh.length === 0 || (localDelivery && !d.isRunning(agent))) continue
 
-      const access = mayaMain ? readAccess(stateDir) : null
-      const allowed = mayaMain ? null : allowedChatIds(stateDir)
+      const access = localDelivery ? readAccess(stateDir) : null
+      const allowed = localDelivery ? null : allowedChatIds(stateDir)
       if (!access && !allowed) {
         logger.debug({ agent }, 'telegram-inbound-replay: access.json unreadable, agent skipped')
         continue
@@ -420,7 +423,7 @@ export async function replayMissedInbound(deps?: Partial<ReplayDeps>, mayaMain =
       }
       const toScan: EvidenceEntry[] = []
       for (const e of fresh) {
-        if (access ? stillAllowedForMain(access, e) : allowed?.has(e.chatId)) toScan.push(e)
+        if (access ? stillAllowedForLocalInbox(access, e) : allowed?.has(e.chatId)) toScan.push(e)
         else settle(e, 'chat-not-allowed')
       }
       if (toScan.length === 0) continue
@@ -429,18 +432,18 @@ export async function replayMissedInbound(deps?: Partial<ReplayDeps>, mayaMain =
       for (const e of toScan) {
         const s = status.get(`${e.chatId}:${e.messageId}`) ?? 'blind'
         if (s === 'seen') { settle(e, 'seen'); continue }
-        if (s === 'blind' && !mayaMain) {
+        if (s === 'blind' && !localDelivery) {
           // Not settled: re-checked next tick, when the session may have written something.
           outcomes.push({ agent, chatId: e.chatId, messageId: e.messageId, result: 'blind' })
           continue
         }
         if (d.alreadyReplayed(agent, e)) { settle(e, 'already-replayed'); continue }
-        d.enqueue(agent, buildReplayContent(e, mayaMain))
+        d.enqueue(agent, buildReplayContent(e, localDelivery))
         settle(e, 'replayed')
         // Never the message text.
         logger.warn(
           { agent, chatId: e.chatId, messageId: e.messageId, ageMs: now - e.at },
-          mayaMain ? 'telegram-inbox: handed off an inbound Telegram message to the Maya session'
+          localDelivery ? 'telegram-inbox: handed off an inbound Telegram message to the local model session'
             : 'telegram-inbound-replay: re-delivered a Telegram message the session never received (restart window)',
         )
       }
@@ -451,28 +454,37 @@ export async function replayMissedInbound(deps?: Partial<ReplayDeps>, mayaMain =
   return outcomes
 }
 
-function mayaMainInboxEnabled(): boolean {
-  return mayaEnabled && CHANNEL_PROVIDER === 'telegram' && !readAgentCustomProvider(MAIN_AGENT_ID)
+function usesStrataInbox(name: string): boolean {
+  if (SUBAGENT_INBOX_TEE || readAgentCustomProvider(name) || readAgentModel(name) !== strataModelChoice) return false
+  if (readAgentEngineConfigSafe(name).engine !== 'claude') return false
+  const remote = readAgentRemoteConfig(name)
+  return !(remote.host && remote.workdir)
+    && (resolveAgentProvider(name) === 'telegram' || readAgentExtraChannels(name).includes('telegram'))
 }
 
-/** The Telegram plugin owns pairing and polling; the router delivers its accepted messages to Maya. */
-export function startMayaTelegramInbox(): () => void {
-  if (!mayaEnabled || CHANNEL_PROVIDER !== 'telegram') return () => {}
+/** The Telegram plugin owns pairing and polling; the router delivers its accepted messages to the local model. */
+export function startLocalTelegramInbox(): () => void {
   let busy = false
   const timer = setInterval(() => {
-    if (busy || !mayaMainInboxEnabled()) return
+    if (busy) return
     busy = true
-    const stateDir = channelStateDir('telegram')
     void replayMissedInbound({
       enabled: () => true,
-      listAgents: () => [MAIN_AGENT_ID],
+      listAgents: () => [MAIN_AGENT_ID, ...listAgentNames()],
+      acceptsAgent: name => name === MAIN_AGENT_ID
+        ? CHANNEL_PROVIDER === 'telegram' && mainLocalModel() !== null
+        : usesStrataInbox(name),
       isTelegramAgent: () => true,
-      isRunning: () => sessionExistsOnHost(null, MAIN_CHANNELS_SESSION),
-      stateDirFor: () => stateDir,
-      stateFilesTrusted: () => stateFilesTrustedIn(dirname(stateDir), stateDir, process.getuid?.() ?? null),
-    }, true).catch(err => logger.warn({ err }, 'telegram-inbox: Maya handoff failed'))
+      isRunning: name => name === MAIN_AGENT_ID
+        ? sessionExistsOnHost(null, MAIN_CHANNELS_SESSION)
+        : isAgentRunning(name),
+      stateDirFor: name => channelStateDir('telegram', name === MAIN_AGENT_ID ? undefined : agentDir(name)),
+      stateFilesTrusted: (name, stateDir) => stateFilesTrustedIn(
+        name === MAIN_AGENT_ID ? dirname(stateDir) : agentDir(name), stateDir, process.getuid?.() ?? null,
+      ),
+    }, true).catch(err => logger.warn({ err }, 'telegram-inbox: local handoff failed'))
       .finally(() => { busy = false })
-  }, MAYA_INBOX_INTERVAL_MS)
+  }, LOCAL_INBOX_INTERVAL_MS)
   return () => clearInterval(timer)
 }
 

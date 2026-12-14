@@ -367,12 +367,12 @@ if [ -z "$CUSTOM_PROVIDER_ENV" ]; then
   if [ -n "$_maya_env" ]; then
     CUSTOM_PROVIDER_ENV="$_maya_env && "
     MODEL_FLAG=""
-    # Keep the Telegram MCP plugin for pairing and replies. The dashboard delivers incoming messages.
-    if [ "${CHANNEL_PROVIDER:-}" = telegram ]; then
-      CHANNELS_ARG="${CHANNELS_ARG// plugin:telegram@claude-plugins-official/}"
-      [ "$CHANNELS_ARG" != "--channels" ] || CHANNELS_ARG=""
-    fi
   fi
+fi
+# The dashboard delivers inbound Telegram for the local model while the plugin handles pairing and replies.
+if [ "${CHANNEL_PROVIDER:-}" = telegram ] && [[ "$CUSTOM_PROVIDER_ENV" == *" && export MARVEEN_LOCAL_TELEGRAM_INBOX=1 && "* ]]; then
+  CHANNELS_ARG="${CHANNELS_ARG// plugin:telegram@claude-plugins-official/}"
+  [ "$CHANNELS_ARG" != "--channels" ] || CHANNELS_ARG=""
 fi
 
 # Full PATH with .bun/bin -- without it the respawned bun telegram bridge does

@@ -577,12 +577,12 @@ run_guard() {
     if [ -n "$_maya_env" ]; then
       CUSTOM_PROVIDER_ENV="$_maya_env && "
       MODEL_FLAG=""
-      # Keep the Telegram MCP plugin for pairing and replies. The dashboard delivers incoming messages.
-      if [ "${SMG_PROVIDER:-}" = telegram ]; then
-        CHAN_ARG="${CHAN_ARG// plugin:telegram@claude-plugins-official/}"
-        [ "$CHAN_ARG" != "--channels" ] || CHAN_ARG=""
-      fi
     fi
+  fi
+  # The dashboard delivers inbound Telegram for the local model while the plugin handles pairing and replies.
+  if [ "${SMG_PROVIDER:-}" = telegram ] && [[ "$CUSTOM_PROVIDER_ENV" == *" && export MARVEEN_LOCAL_TELEGRAM_INBOX=1 && "* ]]; then
+    CHAN_ARG="${CHAN_ARG// plugin:telegram@claude-plugins-official/}"
+    [ "$CHAN_ARG" != "--channels" ] || CHAN_ARG=""
   fi
   # FLEETVENV923: the fleet venv's bin/ first, exactly as channels.sh boots the
   # session -- a respawn must not hand it a different python3 (#1626 review).

@@ -1,8 +1,16 @@
 import { describe, it, expect } from 'vitest'
+import { strataBaseUrl, strataModel, strataModelChoice } from '../../scripts/lib/maya.mjs'
 import { resolveProviderEnv } from '../web/agent-process.js'
 import type { CustomProviderDef } from '../web/custom-providers.js'
 
 describe('resolveProviderEnv', () => {
+  it('routes the Strata preset to localhost with the API model ID and without looking up a credential', () => {
+    const result = resolveProviderEnv(strataModelChoice, () => { throw new Error('unexpected credential lookup') })
+    expect(result.provider).toBe('strata')
+    expect(result.exportsStr).toContain(`ANTHROPIC_BASE_URL='${strataBaseUrl}'`)
+    expect(result.exportsStr).toContain(`ANTHROPIC_MODEL='${strataModel}'`)
+    expect(result.exportsStr).not.toContain(strataModelChoice)
+  })
   it('returns no export chain for a claude- model (uses host OAuth/API key elsewhere)', () => {
     const r = resolveProviderEnv('claude-sonnet-5', () => null)
     expect(r.provider).toBe('claude')
