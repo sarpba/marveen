@@ -221,6 +221,7 @@ import { readAgentTranscript, isTranscriptAllowed } from '../agent-transcript.js
 import { configDirFor } from '../main-transcript-root.js'
 import { kindAllowed, FORBIDDEN_KIND, mayActAsOwner, mayActAsOwnerOrFirstRun, refuseOwner, OWNER_SESSION_REQUIRED } from './auth.js'
 import { InvalidModelIdError } from '../../model-id.js'
+import { readModelSwitchStatus, restartWithModelVerification } from '../model-switch-status.js'
 
 const execFileAsync = promisify(execFile)
 
@@ -2555,6 +2556,7 @@ export async function tryHandleAgents(ctx: RouteContext, webDir: string): Promis
   const restartMatch = path.match(/^\/api\/agents\/([^/]+)\/restart$/)
   if (restartMatch && method === 'POST') {
     const name = decodeURIComponent(restartMatch[1])
+    const verifyModel = url.searchParams.get('verifyModel') === '1'
     // The main agent runs in the systemd/launchd-managed `<id>-channels` session,
     // not the `agent-<name>` template. Restart it through the channels helper --
     // the agent-process path would spawn a rogue duplicate session and fire
@@ -2569,12 +2571,13 @@ export async function tryHandleAgents(ctx: RouteContext, webDir: string): Promis
         const gate = await gateManualRestart(MAIN_CHANNELS_SESSION)
         if (!gate.allow) { json(res, { error: 'restart-blocked', reason: gate.reason, hint: MANUAL_RESTART_FORCE_HINT }, 409); return true }
       }
-      const r = hardRestartMarveenChannels()
+      const r = verifyModel ? await restartWithModelVerification(MAIN_AGENT_ID, hardRestartMarveenChannels)
+        : hardRestartMarveenChannels()
       if (r.ok) {
         // MAINRESTARTWAKE1115: same wake as POST /api/marveen/restart -- the same restart must not
         // wake or stay silent depending on which of the two URLs asked for it. See restart-wake.ts.
         if (wantsMainRestartWake(mainRestartBody)) scheduleMainRestartWake(MAIN_AGENT_ID, MAIN_CHANNELS_SESSION, join(PROJECT_ROOT, 'HANDOFF.md'))
-        json(res, { ok: true })
+        json(res, { ok: true, modelVerification: 'modelVerification' in r ? r.modelVerification : undefined })
         return true
       }
       json(res, { error: r.error || 'Restart failed' }, 500)
@@ -2604,6 +2607,10 @@ export async function tryHandleAgents(ctx: RouteContext, webDir: string): Promis
       json(res, { error: 'Agent is not running and was stopped on purpose (not in the desired run-state); use /start to run it', code: 'stopped-not-desired' }, 409)
       return true
     }
+    if (verifyModel && runState === 'running') {
+      const gate = await gateManualRestart(agentSessionName(name), readAgentRemoteConfig(name).host)
+      if (!gate.allow) { json(res, { error: 'restart-blocked', reason: gate.reason }, 409); return true }
+    }
     // Optional { "fresh": true } body -> no `--continue` (see /start note).
     // RESTARTWAKE927: a --continue restart wakes the agent once it is up; a
     // caller that wakes the agent itself can send { "wake": false } (no caller
@@ -2612,9 +2619,21 @@ export async function tryHandleAgents(ctx: RouteContext, webDir: string): Promis
     const restartRaw = await readBodyOrRefuse(req, res)
     if (!restartRaw) return true
     const restartBody = restartRaw.toString()
-    const result = await restartAgentProcess(name, restartOptsFromBody(restartBody))
-    if (result.ok) { json(res, { ok: true }); return true }
+    const restart = () => restartAgentProcess(name, restartOptsFromBody(restartBody))
+    const result = await (verifyModel ? restartWithModelVerification(name, restart) : restart())
+    if (result.ok) {
+      json(res, { ok: true, modelVerification: 'modelVerification' in result ? result.modelVerification : undefined })
+      return true
+    }
     json(res, { error: result.error }, 400)
+    return true
+  }
+
+  const modelSwitchMatch = path.match(/^\/api\/agents\/([^/]+)\/model-switch$/)
+  if (modelSwitchMatch && method === 'GET') {
+    const name = decodeURIComponent(modelSwitchMatch[1])
+    if (!isKnownAgent(name)) { json(res, { error: 'Agent not found' }, 404); return true }
+    json(res, await readModelSwitchStatus(name))
     return true
   }
 

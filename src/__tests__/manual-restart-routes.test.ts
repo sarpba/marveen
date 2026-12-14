@@ -16,6 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const gate = vi.fn()
 const hard = vi.fn()
 const wake = vi.fn()
+const verifyRestart = vi.fn()
 
 vi.mock('../web/manual-restart-gate.js', async (importOriginal) => {
   const orig = await importOriginal<typeof import('../web/manual-restart-gate.js')>()
@@ -29,6 +30,9 @@ vi.mock('../web/restart-wake.js', async (importOriginal) => {
   const orig = await importOriginal<typeof import('../web/restart-wake.js')>()
   return { ...orig, scheduleMainRestartWake: (...a: unknown[]) => wake(...a) }
 })
+vi.mock('../web/model-switch-status.js', () => ({
+  restartWithModelVerification: (...args: unknown[]) => verifyRestart(...args),
+}))
 
 const { tryHandleMarveen } = await import('../web/routes/marveen.js')
 const { tryHandleAgents } = await import('../web/routes/agents.js')
@@ -62,6 +66,7 @@ beforeEach(() => {
   hard.mockReset()
   hard.mockReturnValue({ ok: true })
   wake.mockReset()
+  verifyRestart.mockReset()
   warn = vi.spyOn(logger, 'warn')
 })
 afterEach(() => { warn.mockRestore() })
@@ -69,6 +74,21 @@ afterEach(() => { warn.mockRestore() })
 const forcedLogged = () => (warn.mock.calls as unknown[][]).some((c) => c.some((a) => typeof a === 'string' && a.includes('forced past the pane gate')))
 
 describe.each(ROUTES)('%s', (_label, path, handle) => {
+  it('only starts model verification after the busy gate permits the restart', async () => {
+    gate.mockResolvedValueOnce({ allow: false, reason: 'busy' }).mockResolvedValueOnce({ allow: true, reason: 'idle' })
+    verifyRestart.mockImplementation(async (_name, start) => ({ ...await start(), modelVerification: true }))
+    const url = path + '?verifyModel=1'
+    const blocked = fakeCtx(url, null)
+    expect(await handle(blocked.ctx)).toBe(true)
+    expect(blocked.out.status).toBe(409)
+    expect(verifyRestart).not.toHaveBeenCalled()
+    const permitted = fakeCtx(url, null)
+    expect(await handle(permitted.ctx)).toBe(true)
+    expect(permitted.out.body).toEqual({ ok: true, modelVerification: true })
+    expect(verifyRestart).toHaveBeenCalledWith(MAIN_AGENT_ID, expect.any(Function))
+    expect(hard).toHaveBeenCalledTimes(1)
+  })
+
   it.each(['busy', 'no-pane', 'unknown-state'])('a refused gate (%s) answers 409 with the reason and the hint, and does not restart', async (reason) => {
     gate.mockResolvedValue({ allow: false, reason })
     const { ctx, out } = fakeCtx(path, null)

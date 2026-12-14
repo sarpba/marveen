@@ -122,6 +122,32 @@ EVID_INSERT = (
     "at: Date.now() }}) + '\\n', {{ flag: 'a', mode: 0o600 }}) }} catch {{}} " + EVID_MARKER + "\n"
 )
 
+# Local sessions use a file spool until the dashboard commits the message to
+# SQLite. Publish a complete file before the plugin's typing/ack block. The
+# evidence record still serves owner-command checks, and replay skips that copy.
+TEXT_QUEUE_MARKER = "// MARVEEN-PATCH(local-text-queue)"
+TEXT_QUEUE_TYPING = re.compile(r"^( *)// Typing indicator[^\n]*\n", re.MULTILINE)
+TEXT_QUEUE_EVIDENCE = re.compile(r"^( *)[^\n]*" + re.escape(EVID_MARKER) + r"[^\n]*\n", re.MULTILINE)
+POLL_READY_MARKER = "// MARVEEN-PATCH(poll-ready)"
+POLL_READY_ANCHOR = ("polling loop", re.compile(
+    r"^( *)(?=void \(async \(\) => \{\n +for \(let attempt = 1; ; attempt\+\+\) \{\n +try \{\n +await bot\.start\(\{)",
+    re.MULTILINE))
+POLL_READY_INSERT = (
+    "{indent}let marveenLastPollStamp = 0 " + POLL_READY_MARKER + "\n"
+    "{indent}bot.api.config.use(async (prev, method, payload, signal) => {{ " + POLL_READY_MARKER + "\n"
+    "{indent}  const response = await prev(method, payload, signal) " + POLL_READY_MARKER + "\n"
+    "{indent}  if (method === 'getUpdates' && response.ok && Date.now() - marveenLastPollStamp >= 15_000) {{ " + POLL_READY_MARKER + "\n"
+    "{indent}    try {{ " + POLL_READY_MARKER + "\n"
+    "{indent}      const file = join(STATE_DIR, 'telegram-poll-ready.json'), temp = file + '.' + process.pid + '.tmp' " + POLL_READY_MARKER + "\n"
+    "{indent}      writeFileSync(temp, JSON.stringify({{ pid: process.pid, at: Date.now() }}), {{ mode: 0o600 }}) " + POLL_READY_MARKER + "\n"
+    "{indent}      renameSync(temp, file) " + POLL_READY_MARKER + "\n"
+    "{indent}      marveenLastPollStamp = Date.now() " + POLL_READY_MARKER + "\n"
+    "{indent}    }} catch {{ /* the status signal must not interfere with polling */ }} " + POLL_READY_MARKER + "\n"
+    "{indent}  }} " + POLL_READY_MARKER + "\n"
+    "{indent}  return response " + POLL_READY_MARKER + "\n"
+    "{indent}}}) " + POLL_READY_MARKER + "\n"
+)
+
 # The staff are asked one question at a time, with lettered options (A/B/C),
 # and today they type the letter back (c67f5f34, owner request). The reply
 # tool can send no button: its schema has no such field and the send passes
@@ -156,6 +182,43 @@ def _kbd_lines(lines):
     """Whole inserted lines, each carrying the marker; `{`/`}` are doubled
     because the insert goes through str.format (the {indent} field)."""
     return "".join("{indent}" + line.replace("{", "{{").replace("}", "}}") + " " + KBD_MARKER + "\n" for line in lines)
+
+
+def _text_queue_lines(lines):
+    return "".join("{indent}" + line.replace("{", "{{").replace("}", "}}") + " " + TEXT_QUEUE_MARKER + "\n" for line in lines)
+
+
+TEXT_QUEUE_INSERT = _text_queue_lines([
+    "const marveenQueuedText = process.env.MARVEEN_TELEGRAM_BUTTON_QUEUE === '1' "
+    "&& typeof ctx.message?.text === 'string' && msgId != null",
+    "if (marveenQueuedText) {",
+    "  const botId = ctx.me.id, chatId = Number(chat_id)",
+    "  if (![botId, chatId, msgId, from.id].every(Number.isSafeInteger) "
+    "|| botId <= 0 || !chatId || msgId == null || msgId <= 0 || from.id <= 0) "
+    "throw new Error('Invalid Telegram text identity')",
+    "  const fs = await import('node:fs/promises')",
+    "  const dir = join(STATE_DIR, 'text-inbox')",
+    "  const pending = join(dir, botId + '_' + chatId + '_' + msgId + '.json')",
+    "  const temp = pending + '.' + crypto.randomUUID() + '.tmp'",
+    "  const at = Date.now()",
+    "  const event = { kind: 'text_message', bot_id: botId, chat_id, message_id: String(msgId), "
+    + EVID_SENDER_FIELDS + EVID_TOPIC_FIELD + "at }",
+    "  await fs.mkdir(dir, { recursive: true, mode: 0o700 })",
+    "  const file = await fs.open(temp, 'wx', 0o600)",
+    "  try {",
+    "    try { await file.writeFile(JSON.stringify(event)); await file.sync() } finally { await file.close() }",
+    "    try { const log = join(STATE_DIR, 'inbound-evidence.jsonl'); "
+    "try { if (statSync(log).size > 262144) renameSync(log, log + '.1') } catch {}; "
+    "writeFileSync(log, JSON.stringify({ ...event, local_inbox: true }) + '\\n', { flag: 'a', mode: 0o600 }) } "
+    "catch { process.stderr.write('telegram channel: could not record durable message evidence\\n') }",
+    "    try { await fs.link(temp, pending) } catch (err) { if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err }",
+    "    for (const path of [dir, STATE_DIR]) {",
+    "      const directory = await fs.open(path, 'r')",
+    "      try { await directory.sync() } finally { await directory.close() }",
+    "    }",
+    "  } finally { await fs.unlink(temp).catch(() => {}) }",
+    "}",
+])
 
 
 KBD_SCHEMA = ("reply schema files property", re.compile(
@@ -486,6 +549,15 @@ PATCHES = [
     {"name": "evid", "marker": EVID_MARKER, "anchors": [EVID_ANCHOR], "mode": "insert-before",
      "insert": EVID_INSERT,
      "fallback": "no inbound evidence is recorded, owner write commands are refused"},
+    {"name": "text-queue", "marker": TEXT_QUEUE_MARKER, "mode": "insert-before",
+     "anchors": [
+         ("typing indicator", TEXT_QUEUE_TYPING, "insert-before", TEXT_QUEUE_INSERT),
+         ("evidence before notification", TEXT_QUEUE_EVIDENCE, "insert-before", _text_queue_lines(["if (marveenQueuedText) return"])),
+     ],
+     "fallback": "local text still uses the short inbound evidence replay window"},
+    {"name": "poll-ready", "marker": POLL_READY_MARKER, "anchors": [POLL_READY_ANCHOR], "mode": "insert-before",
+     "insert": POLL_READY_INSERT,
+     "fallback": "a restarted Telegram receiver cannot report its first successful poll"},
     {"name": "quote", "marker": QUOTE_MARKER, "anchors": [QUOTE_ANCHOR], "mode": "insert-before",
      "insert": QUOTE_INSERT,
      "fallback": "a quoted reply arrives without the quoted excerpt"},

@@ -190,8 +190,10 @@ describe('silent: reply without a notification sound', () => {
 
     run(['--topics', 'off'])
     const off = readFileSync(server, 'utf-8')
-    // topics off takes every thread id out; the kbd lines key their open buttons by topic themselves
-    expect(off.split('\n').filter(l => l.includes('message_thread_id') && !l.includes(KBD))).toEqual([])
+    // The queue and evidence preserve the thread for routing and audit. With
+    // topics off, the optional Telegram send/notification fields are removed.
+    expect(off.split('\n').filter(l => l.includes('message_thread_id') &&
+      ![KBD, 'MARVEEN-PATCH(local-text-queue)', 'MARVEEN-PATCH(cmd920-evid)'].some(mark => l.includes(mark)))).toEqual([])
     expect(off.split('\n').filter(l => l.includes(SIL))).toHaveLength(6)
     copyFileSync(FIXTURE, server)
     run()
@@ -233,7 +235,7 @@ describe('silent: reply without a notification sound', () => {
     expect(r.stderr).toMatch(/LOUD: reply file branch not found exactly once.*the reply tool has no silent option/)
     expect(readFileSync(server, 'utf-8')).not.toContain(SIL)
     expect(readState(state).files[0].patches).toEqual({
-      d4: 'patched', fwd: 'patched', evid: 'patched', quote: 'patched', silent: 'anchor-missing:reply file branch', kbd: 'patched', invis: 'patched', pairtext: 'patched', invitetext: 'patched',
+      d4: 'patched', fwd: 'patched', evid: 'patched', 'text-queue': 'patched', 'poll-ready': 'patched', quote: 'patched', silent: 'anchor-missing:reply file branch', kbd: 'patched', invis: 'patched', pairtext: 'patched', invitetext: 'patched',
     })
   })
 })

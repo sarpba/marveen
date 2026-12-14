@@ -2895,6 +2895,11 @@
             <select id="mainLocalModel" disabled></select>
             <button class="btn-secondary btn-compact agent-save-section" id="saveMainLocalModelBtn" disabled data-i18n="common.btn.save">Mentés</button>
           </div>
+          <div class="form-group" id="agentModelSwitchState" aria-live="polite" hidden>
+            <div><span data-i18n="agents.model_switch.saved">Mentett modell</span> <strong id="agentModelSaved"></strong></div>
+            <div><span data-i18n="agents.model_switch.running">Futó modell</span> <strong id="agentModelRunning"></strong></div>
+            <small id="agentModelSwitchMessage"></small>
+          </div>
           <div class="form-group" id="autoRestartGroup">
             <label data-i18n="agents.settings.auto_restart_label">Automatikus újraindítás</label>
             <p style="margin:4px 0 10px;font-size:12.5px;line-height:1.5;color:var(--text-muted)" data-i18n="agents.settings.auto_restart_desc">

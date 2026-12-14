@@ -99,8 +99,9 @@ export const INSTALL_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..
 // file like access.json, and so is the temporary name its atomic write renames from (delivered-dms.json.tmp.<pid>).
 const CHANNEL_STATE_FILES = ['access.json', '.env', 'invites.json', 'inbound-evidence.jsonl', 'inbound-evidence.jsonl.1',
   'inbox-pending.jsonl', 'inbox-draining-*.jsonl', 'allowlist.json', 'pending.json', 'audit.jsonl', 'own-threads.json',
-  'bot.pid', 'coordinator.pid', 'delivered-dms.json', 'delivered-dms.json.tmp.*']
-const CHANNEL_STATE_DIRS = ['progress', 'approved', 'button-inbox']
+  'bot.pid', 'coordinator.pid', 'telegram-poll-ready.json', 'telegram-poll-ready.json.*.tmp',
+  'delivered-dms.json', 'delivered-dms.json.tmp.*']
+const CHANNEL_STATE_DIRS = ['progress', 'approved', 'button-inbox', 'text-inbox']
 function channelStateTargets() {
   const out = []
   for (const [kind, base] of [['home', '.claude/channels'], ['rel', '.claude/channels'], ['rel', 'agents/*/.claude/channels']]) {

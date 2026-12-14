@@ -39,7 +39,7 @@ const write = (p: string, subAgent = true) => gateDecision('Write', { file_path:
 const bash = (c: string) => gateDecision('Bash', { command: c }, o())
 
 const FILES = ['access.json', '.env', 'invites.json', 'inbound-evidence.jsonl', 'inbound-evidence.jsonl.1', 'inbox-pending.jsonl',
-  'inbox-draining-4242.jsonl', 'allowlist.json', 'pending.json', 'audit.jsonl', 'own-threads.json', 'bot.pid', 'coordinator.pid',
+  'inbox-draining-4242.jsonl', 'allowlist.json', 'pending.json', 'audit.jsonl', 'own-threads.json', 'bot.pid', 'coordinator.pid', 'telegram-poll-ready.json', 'telegram-poll-ready.json.4242.tmp',
   'delivered-dms.json', 'delivered-dms.json.tmp.4242']
 const roots = () => ({
   'the shared ~/.claude/channels': join(home, '.claude', 'channels', 'slack'),
@@ -59,6 +59,7 @@ describe('every trust file, under every state root: a sub-agent may not write it
     expect(write(join(root, '.claude', 'channels', 'telegram', 'progress', 'x.json'))).toEqual(SUB)
     expect(write(join(self, '.claude', 'channels', 'telegram', 'approved', '123'))).toEqual(SUB)
     expect(write(join(self, '.claude', 'channels', 'telegram', 'button-inbox', '777-42-901.json'))).toEqual(SUB)
+    expect(write(join(self, '.claude', 'channels', 'telegram', 'text-inbox', '777_42_901.json'))).toEqual(SUB)
   })
 })
 

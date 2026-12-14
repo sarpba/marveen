@@ -1309,6 +1309,7 @@ export function buildMainSessionRespawnCmd(opts: {
     `&& { [ ! -f ${shSingleQuote(PANE_AUTH_POST_PATH)} ] || . ${shSingleQuote(PANE_AUTH_POST_PATH)}; }`,
     // HOSTINGERRETEST1125: the custom provider after the auth files, as channels.sh's CUSTOM_PROVIDER_ENV.
     ...(opts.customProviderEnv ? [`&& ${opts.customProviderEnv}`] : []),
+    `&& export MARVEEN_LAUNCHED_MODEL=${shSingleQuote(opts.model)}`,
     telegramViaInbox ? '&& export MARVEEN_TELEGRAM_BUTTON_QUEUE=1' : '&& unset MARVEEN_TELEGRAM_BUTTON_QUEUE',
     // GROMZOMAINAGENT1106: the plugin names itself with MXD_AGENT (main-gromzo-launch.ts).
     // MXDAGENTSOCKID1106: and its token file, so a protected main agent's hello is not refused.

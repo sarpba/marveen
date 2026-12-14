@@ -4617,6 +4617,7 @@ async function openMarveenDetail() {
   document.getElementById('detailAvatarGallery').hidden = true
   switchAgentTab('overview')
   openModal(agentDetailOverlay)
+  refreshModelSwitchState(mainAgentId())
 }
 
 // `readOnly` is really "this modal is showing the MAIN agent" -- it is called
@@ -5235,6 +5236,7 @@ async function openAgentDetail(agentName) {
   document.getElementById('detailAvatarGallery').hidden = true
   switchAgentTab('overview')
   openModal(agentDetailOverlay)
+  refreshModelSwitchState(agentName)
 }
 
 // === Detail avatar gallery ===
@@ -5698,11 +5700,13 @@ document.getElementById('saveMainLocalModelBtn').addEventListener('click', async
     const reply = await readActionReply(res)
     if (!reply.ok) throw new Error(refusalReason(res, reply.body))
     saved = true
-    const restarted = await restartMainAgentGated()
-    showToast(t(restarted ? 'agents.main_local_model.restarting' : 'agents.main_local_model.saved'), restarted ? 'success' : 'warn')
+    refreshModelSwitchState(mainAgentId())
+    const restarted = await restartMainAgentGated(true)
+    if (!restarted) showToast(t('agents.main_local_model.saved'), 'warn')
+    refreshModelSwitchState(mainAgentId(), restarted)
     await loadAgents()
   } catch (err) {
-    if (saved) showToast(t('agents.main_local_model.saved'), 'warn')
+    if (saved) refreshModelSwitchState(mainAgentId())
     showToast(err.message, 'error')
   } finally {
     select.disabled = false
@@ -5710,17 +5714,18 @@ document.getElementById('saveMainLocalModelBtn').addEventListener('click', async
   }
 })
 
-function postMarveenRestart(force) {
+function postMarveenRestart(force, verifyModel = false) {
+  const url = verifyModel ? '/api/marveen/restart?verifyModel=1' : '/api/marveen/restart'
   return force
-    ? fetch('/api/marveen/restart', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ force: true }) })
-    : fetch('/api/marveen/restart', { method: 'POST' })
+    ? fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ force: true }) })
+    : fetch(url, { method: 'POST' })
 }
 
 // The main agent's gated restart: a busy or unreadable pane asks before forcing (the restart button and the
 // MAINAUTHSWITCH1107 switch share it). Resolves true when restarted, false when the owner declined the force;
 // throws on a failed restart.
-async function restartMainAgentGated() {
-  let res = await postMarveenRestart(false)
+async function restartMainAgentGated(verifyModel = false) {
+  let res = await postMarveenRestart(false, verifyModel)
   if (res.status === 409) {
     const blocked = await res.clone().json().catch(() => ({}))
     if (blocked.error === 'restart-blocked') {
@@ -5732,7 +5737,7 @@ async function restartMainAgentGated() {
         danger: true,
       })
       if (!forced) { showToast(t('agents.toast.restart_not_forced')); return false }
-      res = await postMarveenRestart(true)
+      res = await postMarveenRestart(true, verifyModel)
     }
   }
   if (!res.ok) {
@@ -5753,8 +5758,9 @@ document.getElementById('marveenRestartBtn').addEventListener('click', async () 
   const btn = document.getElementById('marveenRestartBtn')
   btn.disabled = true
   try {
-    if (await restartMainAgentGated()) showToast(t('agents.toast.marveen_restarted'), 'success')
+    if (await restartMainAgentGated(true)) refreshModelSwitchState(mainAgentId(), true)
   } catch (err) {
+    refreshModelSwitchState(mainAgentId())
     showToast(`${t('common.error')}: ${err.message}`, 'error')
   } finally {
     btn.disabled = false
@@ -6753,6 +6759,64 @@ document.getElementById('openrouterModalFreeOnly')?.addEventListener('change', r
 let modelRestartPollTimer = null
 let modelRestartPollName = null
 
+let modelSwitchTimer = null
+let modelSwitchRequest = 0
+
+function modelSwitchLabel(model) {
+  if (!model) return '—'
+  const providerLabels = { maya: 'Maya', strata: 'Strata', claude: 'Anthropic', gateway: t('agents.model_switch.gateway') }
+  return [model.providerLabel || providerLabels[model.provider], model.model].filter(Boolean).join(' · ') || '—'
+}
+
+function refreshModelSwitchState(name, announce = false) {
+  if (currentAgent?.name !== name) return
+  const request = ++modelSwitchRequest
+  if (modelSwitchTimer) clearTimeout(modelSwitchTimer)
+  const panel = document.getElementById('agentModelSwitchState')
+  const current = () => modelSwitchRequest === request && currentAgent?.name === name
+    && agentDetailOverlay.classList.contains('active')
+  // Keep the previous display if this is a refresh for the same agent.
+  if (panel.dataset.agent !== name) panel.hidden = true
+  const deadline = Date.now() + 135000
+  const check = async () => {
+    if (!current()) return
+    try {
+      const res = await fetch(`/api/agents/${encodeURIComponent(name)}/model-switch`, { cache: 'no-store' })
+      if (!res.ok) throw new Error()
+      const state = await res.json()
+      if (!current()) return
+      if (!state) {
+        panel.hidden = true
+        if (announce) showToast(t('agents.model_switch.unverified'), 'warn')
+        return
+      }
+      panel.dataset.agent = name
+      panel.hidden = false
+      document.getElementById('agentModelSaved').textContent = modelSwitchLabel(state.saved)
+      document.getElementById('agentModelRunning').textContent = modelSwitchLabel(state.running)
+      const phase = state.phase === 'checking' && Date.now() >= deadline ? 'unverified' : state.phase
+      const message = t(`agents.model_switch.${phase}`)
+      document.getElementById('agentModelSwitchMessage').textContent = message
+      document.getElementById('agentDetailModelRestarting').hidden = phase !== 'checking'
+      document.getElementById('agentDetailModel').textContent = state.running?.model || '—'
+      if (phase === 'stopped' || phase === 'ready') {
+        document.getElementById('processDot').className = `process-dot ${phase === 'ready' ? 'running' : 'stopped'}`
+        document.getElementById('processLabel').textContent = t(phase === 'ready' ? 'agents.status.running' : 'agents.status.stopped')
+      }
+      if (phase === 'checking') {
+        modelSwitchTimer = setTimeout(check, 2000)
+      } else if (announce) {
+        showToast(message, phase === 'ready' ? 'success' : 'warn')
+      }
+    } catch {
+      if (!current()) return
+      if (announce && Date.now() < deadline) modelSwitchTimer = setTimeout(check, 2000)
+      else if (announce) showToast(t('agents.model_switch.unverified'), 'warn')
+    }
+  }
+  void check()
+}
+
 function stopModelRestartPolling() {
   if (modelRestartPollTimer) { clearInterval(modelRestartPollTimer); modelRestartPollTimer = null }
   modelRestartPollName = null
@@ -6836,7 +6900,7 @@ document.getElementById('saveModelBtn').addEventListener('click', async () => {
     })
     if (!res.ok) throw new Error()
     const saved = await res.json()
-    currentAgent.model = saved.model || newModel
+    if (currentAgent?.name === name) currentAgent.model = saved.model || newModel
     markFieldSaved(customModelInput)
     const triggeredAt = Math.floor(Date.now() / 1000)
     document.getElementById('agentDetailModelRestarting').hidden = false
@@ -6844,17 +6908,19 @@ document.getElementById('saveModelBtn').addEventListener('click', async () => {
     document.getElementById('processDot').className = 'process-dot restarting'
     showToast(t('agents.toast.model_save_restart'))
     loadAgents()
-    const restartRes = await fetch(`/api/agents/${encodeURIComponent(name)}/restart`, { method: 'POST' })
+    const restartRes = await fetch(`/api/agents/${encodeURIComponent(name)}/restart?verifyModel=1`, { method: 'POST' })
+    const restartReply = await restartRes.json().catch(() => null)
     if (!restartRes.ok) {
       document.getElementById('agentDetailModelRestarting').hidden = true
       if (currentAgent) updateProcessControl(currentAgent)
-      // RESTARTSTOPPED1005: a deliberately stopped agent is not restarted; the
-      // model is saved and applies at its next start -- not a failure.
-      if (restartRes.status === 409) showToast(t('agents.toast.model_saved_stopped'))
-      else {
-        const detail = await restartRes.json().catch(() => null)
-        showToast(detail?.error || t('agents.restart_failed'), 'error')
-      }
+      if (restartReply?.error === 'restart-blocked') showToast(t('agents.model_switch.pending'), 'warn')
+      else if (restartReply?.code === 'stopped-not-desired') showToast(t('agents.toast.model_saved_stopped'))
+      else showToast(restartReply?.error || t('agents.restart_failed'), 'error')
+      refreshModelSwitchState(name)
+      return
+    }
+    if (restartReply?.modelVerification) {
+      refreshModelSwitchState(name, true)
       return
     }
     const activeModel = !isCustom && newModel.startsWith('strata:') ? newModel.slice('strata:'.length) : (saved.model || newModel)

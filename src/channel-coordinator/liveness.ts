@@ -7,7 +7,7 @@
 // decideNativeChannelDown() -- "is the native Telegram plugin currently NOT
 // consuming inbound?" -- which gates whether the coordinator should backfill.
 
-import { existsSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { execFileSync, execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -79,6 +79,8 @@ export interface PluginAliveContext {
    * somewhere", not "this session has one" (BOOTSTAGGER1007 b review, #1762).
    */
   strictTree?: boolean
+  /** A Telegram poll receipt must come from this PID inside the process tree. */
+  successfulPollPid?: number
   /**
    * The last resort, asked only when the tree walk and bot.pid found nothing:
    * the pids of this session's own state-dir plugin pollers from an env scan
@@ -135,7 +137,7 @@ function psEtimes(pids: number[]): string {
 }
 
 export function decideHasPluginAlive(ctx: PluginAliveContext): boolean {
-  const { psOutput, claudePid, providerType, botPid, isPidAlive, agentName, debugLog, strictTree, stateDirPollerPids } = ctx
+  const { psOutput, claudePid, providerType, botPid, isPidAlive, agentName, debugLog, strictTree, stateDirPollerPids, successfulPollPid } = ctx
   const lines = psOutput.split('\n').slice(1)
   const childrenOf = new Map<number, number[]>()
   const cmdOf = new Map<number, string>()
@@ -157,11 +159,11 @@ export function decideHasPluginAlive(ctx: PluginAliveContext): boolean {
     if (seen.has(p)) continue
     seen.add(p)
     const cmd = cmdOf.get(p) || ''
-    if (matchesProviderPollerCmd(cmd, providerType)) return true
+    if (successfulPollPid !== undefined ? p === successfulPollPid && isPidAlive(p) : matchesProviderPollerCmd(cmd, providerType)) return true
     for (const k of (childrenOf.get(p) || [])) stack.push(k)
   }
 
-  if (strictTree) return false
+  if (strictTree || successfulPollPid !== undefined) return false
 
   if (botPid !== null && botPid > 1) {
     if (isPidAlive(botPid)) {
@@ -266,12 +268,24 @@ export function probeChannelPluginLiveness(
   return livenessFromSnapshot(psOutput, claudePid, providerType, agentName, opts)
 }
 
+export function recentTelegramPollPid(stateDir: string, now = Date.now()): number | undefined {
+  const path = join(stateDir, 'telegram-poll-ready.json')
+  try {
+    const stat = lstatSync(path)
+    if (!stat.isFile() || stat.size > 256 || (process.getuid && stat.uid !== process.getuid())) return undefined
+    const { pid, at } = JSON.parse(readFileSync(path, 'utf8')) as { pid?: number; at?: number }
+    return typeof pid === 'number' && Number.isSafeInteger(pid) && pid > 1
+      && typeof at === 'number' && Number.isFinite(at) && now - at >= 0 && now - at < 90_000
+      ? pid : undefined
+  } catch { return undefined }
+}
+
 function livenessFromSnapshot(
   psOutput: string,
   claudePid: number,
   providerType: ChannelProviderType,
   agentName: string | undefined,
-  opts: { strictTree?: boolean },
+  opts: { strictTree?: boolean; requireTelegramPoll?: boolean },
 ): PluginLiveness {
   try {
     const stateDir = agentName
@@ -283,13 +297,16 @@ function livenessFromSnapshot(
       const parsed = parseInt(readFileSync(pidPath, 'utf-8').trim(), 10)
       if (Number.isFinite(parsed)) botPid = parsed
     }
+    const successfulPollPid = opts.requireTelegramPoll && providerType === 'telegram'
+      ? recentTelegramPollPid(stateDir) : undefined
     const alive = decideHasPluginAlive({
       psOutput,
       claudePid,
       providerType,
       botPid,
       agentName,
-      strictTree: opts.strictTree,
+      strictTree: opts.strictTree || opts.requireTelegramPoll,
+      successfulPollPid,
       stateDirPollerPids: () => {
         const candidates = stateDirPluginPollerPids(providerType, stateDir)
         if (candidates.length === 0) return []
@@ -308,6 +325,7 @@ function livenessFromSnapshot(
       },
       debugLog: (event, fields) => logger.debug(fields, event),
     })
+    if (alive && opts.requireTelegramPoll && providerType === 'telegram' && !successfulPollPid) return 'unknown'
     return alive ? 'alive' : 'down'
   } catch (err) {
     logger.warn({ err, claudePid, agentName, providerType }, 'Channel-plugin liveness probe failed (state dir) -- verdict unknown, not restarting')
@@ -378,7 +396,7 @@ export async function probeChannelPluginLivenessAsync(
   claudePid: number,
   providerType: ChannelProviderType,
   agentName?: string,
-  opts: { strictTree?: boolean; confirmAlive?: boolean } = {},
+  opts: { strictTree?: boolean; confirmAlive?: boolean; requireTelegramPoll?: boolean } = {},
   snapshot?: string,
 ): Promise<PluginLiveness> {
   let psOutput: string

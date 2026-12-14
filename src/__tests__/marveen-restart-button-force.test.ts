@@ -2,7 +2,7 @@
  * RESTARTFORCEUI1018: the dashboard's main-agent restart button, the SHIPPED handler from web/app.js run against
  * a fake DOM and fetch. The server refuses a manual main restart while the pane is busy (409 restart-blocked);
  * without a way past that refusal the owner's button is dead exactly when the main agent is stuck. What it proves:
- * - an idle pane: one plain POST, success toast, no second confirm;
+ * - an idle pane: one plain POST, then model verification without a second confirm;
  * - a refusal: a second confirm, worded for the reason, then a POST with the JSON body {"force": true};
  * - the second confirm declined: no forced POST, a toast that says nothing was started;
  * - another 409 or a 500 is an error toast, never a force;
@@ -24,6 +24,7 @@ interface Call { url: string; init: { method?: string; headers?: Record<string, 
 async function click(replies: Reply[], confirms: boolean[]) {
   const calls: Call[] = []
   const toasts: string[] = []
+  const checks: Array<[string, boolean | undefined]> = []
   const asked: string[] = []
   let handler: (() => Promise<void>) | null = null
   const btn = { disabled: false, addEventListener: (_e: string, fn: () => Promise<void>) => { handler = fn } }
@@ -44,14 +45,17 @@ async function click(replies: Reply[], confirms: boolean[]) {
   const confirm = () => { throw new Error('native confirm() called') }
   const t = (k: string) => k
   const showToast = (m: string) => { toasts.push(m) }
-  new Function('document', 'fetch', 'confirm', 'confirmDialog', 't', 'showToast', SNIPPET)(document, fetch, confirm, confirmDialog, t, showToast)
+  new Function('document', 'fetch', 'confirm', 'confirmDialog', 't', 'showToast', 'mainAgentId', 'refreshModelSwitchState', SNIPPET)(
+    document, fetch, confirm, confirmDialog, t, showToast, () => 'main',
+    (name: string, announce?: boolean) => checks.push([name, announce]),
+  )
   expect(handler).not.toBeNull()
   await handler!()
-  return { calls, toasts, asked, btn, dialogs }
+  return { calls, toasts, asked, btn, dialogs, checks }
 }
 
-const plain = (c: Call) => c.url === '/api/marveen/restart' && c.init.method === 'POST' && c.init.body === undefined
-const forced = (c: Call) => c.url === '/api/marveen/restart' && c.init.method === 'POST'
+const plain = (c: Call) => c.url === '/api/marveen/restart?verifyModel=1' && c.init.method === 'POST' && c.init.body === undefined
+const forced = (c: Call) => c.url === '/api/marveen/restart?verifyModel=1' && c.init.method === 'POST'
   && c.init.headers?.['Content-Type'] === 'application/json' && JSON.parse(c.init.body ?? 'null')?.force === true
 
 describe('main-agent restart button', () => {
@@ -60,13 +64,14 @@ describe('main-agent restart button', () => {
     expect(end).toBeGreaterThan(start)
   })
 
-  it('idle pane: one plain POST, success toast, no second confirm', async () => {
+  it('idle pane: one plain POST, then model verification, no second confirm', async () => {
     const r = await click([{ status: 200, body: { ok: true } }], [true])
     expect(r.dialogs).toEqual([{ title: 'agents.confirm.hard_restart_title', okLabel: 'agents.confirm.hard_restart_ok', danger: true }])
     expect(r.calls).toHaveLength(1)
     expect(plain(r.calls[0])).toBe(true)
     expect(r.asked).toEqual(['agents.confirm.hard_restart'])
-    expect(r.toasts).toEqual(['agents.toast.marveen_restarted'])
+    expect(r.toasts).toEqual([])
+    expect(r.checks).toEqual([['main', true]])
     expect(r.btn.disabled).toBe(false)
   })
 
@@ -81,7 +86,8 @@ describe('main-agent restart button', () => {
     expect(r.calls).toHaveLength(2)
     expect(plain(r.calls[0])).toBe(true)
     expect(forced(r.calls[1])).toBe(true)
-    expect(r.toasts).toEqual(['agents.toast.marveen_restarted'])
+    expect(r.toasts).toEqual([])
+    expect(r.checks).toEqual([['main', true]])
     expect(r.btn.disabled).toBe(false)
   })
 

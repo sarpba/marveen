@@ -1,7 +1,7 @@
 /**
  * Local model sessions receive Telegram text through the message queue.
- * The Telegram plugin still owns polling and pairing and writes the messages
- * it accepts to its evidence log.
+ * The Telegram plugin owns polling and pairing. It stores locally routed text
+ * in a spool before acknowledging it, with a separate copy in its evidence log.
  *
  * The log also supports optional restart-window replay for sub-agents.
  *
@@ -43,7 +43,7 @@
 
 import { constants, lstatSync, readFileSync } from 'node:fs'
 import { execFile } from 'node:child_process'
-import { open, readdir, readFile, rename, stat } from 'node:fs/promises'
+import { open, readdir, readFile, rename, stat, unlink } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { promisify } from 'node:util'
 import { logger } from '../logger.js'
@@ -53,7 +53,7 @@ import { isSettingOn } from '../setting-flag.js'
 import { channelStateDir } from '../channel-provider.js'
 import { buildHandoffContent } from '../channel-coordinator.js'
 import { COORDINATOR_AGENT_ID } from '../channel-coordinator/ingest.js'
-import { createAgentMessage, enqueueTelegramButtonAnswer, hasAgentMessageContaining } from '../db.js'
+import { createAgentMessage, enqueueTelegramButtonAnswer, enqueueTelegramText, hasAgentMessageContaining } from '../db.js'
 import { agentDir, listAgentNames } from './agent-config.js'
 import { agentSessionName, isAgentRunning, resolveAgentProvider } from './agent-process.js'
 import { MAIN_CHANNELS_SESSION } from './main-agent.js'
@@ -117,6 +117,22 @@ function idString(v: unknown, pattern: RegExp): string | null {
   return pattern.test(s) ? s : null
 }
 
+function evidenceEntry(r: Record<string, unknown>): EvidenceEntry | null {
+  const chatId = idString(r.chat_id, /^-?\d{1,20}$/)
+  const messageId = idString(r.message_id, /^\d{1,12}$/)
+  const { text, at } = r
+  if (chatId === null || messageId === null || typeof text !== 'string'
+      || typeof at !== 'number' || !Number.isFinite(at) || at <= 0) return null
+  const senderId = idString(r.user_id, /^\d{1,16}$/)
+  const threadId = Number(idString(r.message_thread_id, /^\d{1,16}$/))
+  return {
+    chatId, messageId, text, at,
+    ...(senderId !== null ? { senderId } : {}),
+    ...(typeof r.forwarded === 'boolean' ? { forwarded: r.forwarded } : {}),
+    ...(Number.isSafeInteger(threadId) && threadId > 0 ? { threadId } : {}),
+  }
+}
+
 /**
  * One JSON object per line; blank and invalid lines are skipped. The plugin
  * currently writes each message twice, so a (chat, message) pair is kept once,
@@ -124,6 +140,7 @@ function idString(v: unknown, pattern: RegExp): string | null {
  */
 export function parseEvidenceLines(raw: string): EvidenceEntry[] {
   const byKey = new Map<string, EvidenceEntry>()
+  const inSpool = new Set<string>()
   for (const line of raw.split('\n')) {
     const trimmed = line.trim()
     if (!trimmed) continue
@@ -131,26 +148,16 @@ export function parseEvidenceLines(raw: string): EvidenceEntry[] {
     try { rec = JSON.parse(trimmed) } catch { continue }
     if (rec === null || typeof rec !== 'object' || Array.isArray(rec)) continue
     const r = rec as Record<string, unknown>
-    const chatId = idString(r['chat_id'], /^-?\d{1,20}$/)
-    const messageId = idString(r['message_id'], /^\d{1,12}$/)
-    const text = r['text']
-    const at = r['at']
-    if (chatId === null || messageId === null) continue
-    if (typeof text !== 'string') continue
-    if (typeof at !== 'number' || !Number.isFinite(at) || at <= 0) continue
-    const key = `${chatId}:${messageId}`
-    const prev = byKey.get(key)
-    const senderId = idString(r['user_id'], /^\d{1,16}$/)
-    const forwarded = r['forwarded']
-    const threadId = Number(idString(r['message_thread_id'], /^\d{1,16}$/))
-    if (!prev || at < prev.at) {
-      byKey.set(key, {
-        chatId, messageId, text, at,
-        ...(senderId !== null ? { senderId } : {}),
-        ...(typeof forwarded === 'boolean' ? { forwarded } : {}),
-        ...(Number.isSafeInteger(threadId) && threadId > 0 ? { threadId } : {}),
-      })
+    const entry = evidenceEntry(r)
+    if (!entry) continue
+    const key = `${entry.chatId}:${entry.messageId}`
+    if (r.local_inbox === true) {
+      inSpool.add(key)
+      byKey.delete(key)
     }
+    if (inSpool.has(key)) continue
+    const prev = byKey.get(key)
+    if (!prev || entry.at < prev.at) byKey.set(key, entry)
   }
   return [...byKey.values()].sort((a, b) => a.at - b.at)
 }
@@ -255,6 +262,16 @@ function positiveId(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0
 }
 
+async function readInboxRecord(path: string, uid: number | null, maxBytes: number): Promise<Record<string, unknown> | null> {
+  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+  try {
+    const info = await file.stat()
+    if (!info.isFile() || (uid !== null && info.uid !== uid) || info.size > maxBytes) return null
+    const record: unknown = JSON.parse(await file.readFile('utf8'))
+    return record && typeof record === 'object' && !Array.isArray(record) ? record as Record<string, unknown> : null
+  } finally { await file.close() }
+}
+
 /** Transfer the plugin's durable button answers into the SQLite delivery queue. */
 export async function drainTelegramButtonInbox(agent: string, root: string, stateDir: string, access: Record<string, unknown> | null): Promise<void> {
   if (!access || access.dmPolicy === 'disabled' || !Array.isArray(access.allowFrom)) return
@@ -265,14 +282,7 @@ export async function drainTelegramButtonInbox(agent: string, root: string, stat
     if (!/^[1-9]\d{0,15}-[1-9]\d{0,15}-[1-9]\d{0,15}\.json$/.test(name)) continue
     const path = join(dir, name)
     try {
-      const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
-      let raw: string
-      try {
-        const info = await file.stat()
-        if (!info.isFile() || (uid !== null && info.uid !== uid) || info.size > 4096) continue
-        raw = await file.readFile('utf8')
-      } finally { await file.close() }
-      const answer = JSON.parse(raw) as Record<string, unknown> | null
+      const answer = await readInboxRecord(path, uid, 4096)
       if (!answer || answer.kind !== 'keyboard_answer') continue
       const { bot_id: bot, chat_id: chat, question_id: question, callback_id: callback, text, at } = answer
       if (!positiveId(bot) || !positiveId(chat) || !positiveId(question) || !positiveId(at) || at > Date.now() + 60_000
@@ -294,6 +304,43 @@ export async function drainTelegramButtonInbox(agent: string, root: string, stat
       logger.debug({ agent, code: (err as NodeJS.ErrnoException)?.code }, 'telegram-inbox: could not transfer a reply button')
     }
   }
+}
+
+/** Drain messages accepted by the local poller even if its session is now down or native. */
+export async function drainTelegramTextInbox(
+  agent: string, root: string, stateDir: string, access: Record<string, unknown> | null, now: number,
+): Promise<ReplayOutcome[]> {
+  const outcomes: ReplayOutcome[] = []
+  if (!access) return outcomes
+  const uid = process.getuid?.() ?? null
+  const dir = join(stateDir, 'text-inbox')
+  if (!ownedWithoutSymlinks(root, dir, uid) || !lstatSync(dir).isDirectory()) return outcomes
+  const names = (await readdir(dir)).filter(name => /^[1-9]\d{0,15}_-?[1-9]\d{0,15}_[1-9]\d{0,11}\.json$/.test(name))
+  // Telegram assigns increasing message IDs in each chat. Preserve that order.
+  names.sort((a, b) => Number.parseInt(a.split('_')[2]!, 10) - Number.parseInt(b.split('_')[2]!, 10))
+  for (const name of names) {
+    const path = join(dir, name)
+    try {
+      const record = await readInboxRecord(path, uid, 64 * 1024)
+      if (!record || record.kind !== 'text_message' || !positiveId(record.bot_id)) continue
+      const e = evidenceEntry(record)
+      if (!e?.senderId || !positiveId(e.at) || e.at > now + 60_000
+          || name !== `${record.bot_id}_${e.chatId}_${e.messageId}.json`) continue
+      const allowed = stillAllowedForLocalInbox(access, e)
+      if (!allowed) {
+        await rename(path, path + '.rejected')
+      } else {
+        const inserted = enqueueTelegramText(
+          COORDINATOR_AGENT_ID, agent, record.bot_id, Number(e.chatId), Number(e.messageId), buildReplayContent(e, true),
+        )
+        outcomes.push({ agent, chatId: e.chatId, messageId: e.messageId, result: inserted ? 'replayed' : 'already-replayed' })
+        await unlink(path)
+      }
+    } catch (err) {
+      logger.debug({ agent, code: (err as NodeJS.ErrnoException)?.code }, 'telegram-inbox: could not transfer a text message')
+    }
+  }
+  return outcomes
 }
 
 /**
@@ -451,7 +498,8 @@ export async function replayMissedInbound(deps?: Partial<ReplayDeps>, localDeliv
       if (!d.isTelegramAgent(agent) || (!localDelivery && !d.isRunning(agent))) continue
       const stateDir = d.stateDirFor(agent)
       const hasButtonInbox = localDelivery && pathEntryExists(join(stateDir, 'button-inbox'))
-      if (!acceptsText && !hasButtonInbox) continue
+      const hasTextInbox = localDelivery && pathEntryExists(join(stateDir, 'text-inbox'))
+      if (!acceptsText && !hasButtonInbox && !hasTextInbox) continue
       // Checked on the files, not on the agent's config: an agent under its own
       // OS user may be able to write that config too.
       if (!d.stateFilesTrusted(agent, stateDir)) {
@@ -459,8 +507,9 @@ export async function replayMissedInbound(deps?: Partial<ReplayDeps>, localDeliv
         continue
       }
       const access = localDelivery ? readAccess(stateDir) : null
+      const root = agent === MAIN_AGENT_ID ? dirname(stateDir) : agentDir(agent)
+      if (hasTextInbox) outcomes.push(...await drainTelegramTextInbox(agent, root, stateDir, access, now))
       if (hasButtonInbox) {
-        const root = agent === MAIN_AGENT_ID ? dirname(stateDir) : agentDir(agent)
         await drainTelegramButtonInbox(agent, root, stateDir, access)
       }
       if (!acceptsText) continue

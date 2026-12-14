@@ -30,6 +30,21 @@ const SYNOLOGY_CMD =
 const ALL_PIDS_ALIVE = () => true
 const NO_PIDS_ALIVE = () => false
 
+it('binds successful Telegram polling to the new Claude tree, even without the old wrapper', () => {
+  const rows = [
+    { pid: CLAUDE_PID, ppid: 1, command: 'claude' },
+    { pid: TELEGRAM_BUN_PID, ppid: CLAUDE_PID, command: 'bun server.ts' },
+    { pid: 4000, ppid: 1, command: TELEGRAM_CMD },
+  ]
+  const facts = {
+    psOutput: ps(rows), claudePid: CLAUDE_PID, providerType: 'telegram' as const,
+    botPid: 4000, isPidAlive: ALL_PIDS_ALIVE,
+  }
+  expect(decideHasPluginAlive({ ...facts, successfulPollPid: 4000 })).toBe(false)
+  expect(decideHasPluginAlive({ ...facts, successfulPollPid: TELEGRAM_BUN_PID })).toBe(true)
+  expect(decideHasPluginAlive({ ...facts, successfulPollPid: TELEGRAM_BUN_PID, isPidAlive: NO_PIDS_ALIVE })).toBe(false)
+})
+
 describe('decideHasPluginAlive -- 2026-06-09 multi-plugin masking regression', () => {
   it('telegram down + synology up under claude pid -> NOT alive (the masking bug pre-fix)', () => {
     // Only the synology poller is a child of claude. The decider must NOT

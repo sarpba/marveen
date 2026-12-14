@@ -24,6 +24,7 @@ import { configDirFor } from '../main-transcript-root.js'
 import type { RouteContext } from './types.js'
 import { logger } from '../../logger.js'
 import { reportNonColourSetting } from '../../css-color.js'
+import { restartWithModelVerification } from '../model-switch-status.js'
 
 // A colour setting as served to the dashboard; one that is not a CSS colour
 // is logged (once per value) -- the dashboard shows its default for it.
@@ -208,13 +209,15 @@ export async function tryHandleMarveen(ctx: RouteContext, webDir: string): Promi
       const gate = await gateManualRestart(MAIN_CHANNELS_SESSION)
       if (!gate.allow) { json(res, { error: 'restart-blocked', reason: gate.reason, hint: MANUAL_RESTART_FORCE_HINT }, 409); return true }
     }
-    const result = hardRestartMarveenChannels()
+    const result = ctx.url.searchParams.get('verifyModel') === '1'
+      ? await restartWithModelVerification(MAIN_AGENT_ID, hardRestartMarveenChannels)
+      : hardRestartMarveenChannels()
     if (!result.ok) { json(res, { error: result.error || 'Restart failed' }, 500); return true }
     // MAINRESTARTWAKE1115: the fresh session gets no prompt from anyone, so a restart that took
     // owes it one wake ({"wake": false} switches it off). Only here, after ok: a refused or failed
     // restart left the old session as it was. See restart-wake.ts.
     if (wantsMainRestartWake(restartBody)) scheduleMainRestartWake(MAIN_AGENT_ID, MAIN_CHANNELS_SESSION, join(PROJECT_ROOT, 'HANDOFF.md'))
-    json(res, { ok: true })
+    json(res, { ok: true, modelVerification: 'modelVerification' in result ? result.modelVerification : undefined })
     return true
   }
 

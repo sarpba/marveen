@@ -62,10 +62,10 @@ it('the sub-agent list is exactly the plan\'s: the root .env, five store files, 
       // CHANSTATEWRITE1104: the channel trust files and dirs under the three state roots
       ...['~/.claude/channels', '.claude/channels', 'agents/*/.claude/channels'].flatMap((b) => [
         'access.json', '.env', 'invites.json', 'inbound-evidence.jsonl', 'inbound-evidence.jsonl.1', 'inbox-pending.jsonl',
-        'inbox-draining-*.jsonl', 'allowlist.json', 'pending.json', 'audit.jsonl', 'own-threads.json', 'bot.pid', 'coordinator.pid',
+        'inbox-draining-*.jsonl', 'allowlist.json', 'pending.json', 'audit.jsonl', 'own-threads.json', 'bot.pid', 'coordinator.pid', 'telegram-poll-ready.json', 'telegram-poll-ready.json.*.tmp',
         // SLACKOUTDM1007: the Slack plugin's persisted allowFrom DMs and their atomic-write temporary name
         'delivered-dms.json', 'delivered-dms.json.tmp.*',
-        'progress', 'approved', 'button-inbox'].map((f) => `${b}/*/${f}`)),
+        'progress', 'approved', 'button-inbox', 'text-inbox'].map((f) => `${b}/*/${f}`)),
       // TGINREPLAYGATE1104: the Telegram state directories above the evidence log, as targets only
       'agents/*/.claude/channels/telegram', 'agents/*/.claude/channels',
       // GATEFILES1110: any agent's agent-config.json

@@ -3904,9 +3904,9 @@ export async function startAgentProcess(name: string, opts: StartOpts = {}): Pro
     // is loaded but not listed delivers nothing). With the telegram mcp.json
     // path the primary is absent from the list and only the extras remain.
     // Strata gets Telegram through the local inbox. Keep the plugin loaded for reply tools.
-    const telegramViaInbox = usesStrata && !SUBAGENT_INBOX_TEE
-      && ((hasChannel && agentProvider === 'telegram') || extraLaunch.providers.includes('telegram'))
-    if (telegramViaInbox) {
+    const hasTelegramChannel = (hasChannel && agentProvider === 'telegram') || extraLaunch.providers.includes('telegram')
+    const telegramViaInbox = usesStrata && !SUBAGENT_INBOX_TEE && hasTelegramChannel
+    if (hasTelegramChannel) {
       try {
         execFileSync('python3', [join(PROJECT_ROOT, 'scripts', 'patch-telegram-plugin.py')], {
           env: { ...process.env, CLAUDE_CONFIG_DIR: claudeConfigDir ?? join(homedir(), '.claude') },
@@ -3914,7 +3914,7 @@ export async function startAgentProcess(name: string, opts: StartOpts = {}): Pro
           stdio: 'ignore',
         })
       } catch (err) {
-        logger.warn({ name, err }, 'Could not patch the Telegram plugin for local inbox delivery')
+        logger.warn({ name, err }, 'Could not patch the Telegram plugin for inbound delivery and receiver verification')
       }
     }
     const primaryChannel = hasChannel && !useMcpJsonForChannel && !(telegramViaInbox && agentProvider === 'telegram') ? `plugin:${provider.pluginId}` : ''
@@ -3994,7 +3994,8 @@ export async function startAgentProcess(name: string, opts: StartOpts = {}): Pro
     const telegramButtonEnv = telegramViaInbox
       ? 'export MARVEEN_TELEGRAM_BUTTON_QUEUE=1 && '
       : 'unset MARVEEN_TELEGRAM_BUTTON_QUEUE && '
-    const buildLaunchCmd = (launchCwd: string) => `${umaskPrefix}export PATH="${venvPathPrefix}/opt/homebrew/bin:$HOME/.bun/bin:/usr/local/bin:/usr/bin:/bin:$PATH" && ${unsetTokens} && ${stateFence}${autoUpdaterEnv}${byoUnsetEnv}${promptSuggestionEnv}${mcpEnv}${channelSetup}${apiKeyEnv}${claudeConfigEnv}${helperTokenEnvPiece}${agentEgressEnv}${oauthTokenEnv}${providerEnv}${telegramButtonEnv}${stateObserverEnv}${codeModeEnv}cd "${launchCwd}" && ${claudeBin()} ${continueFlag}${skipFlag}${modelFlag}${disallowedToolsFlag()} ${channelFlag}${worksourceFlags}${bashSandboxFlag}`.trimEnd()
+    const launchedModelEnv = `export MARVEEN_LAUNCHED_MODEL=${shSingleQuote(model)} && `
+    const buildLaunchCmd = (launchCwd: string) => `${umaskPrefix}export PATH="${venvPathPrefix}/opt/homebrew/bin:$HOME/.bun/bin:/usr/local/bin:/usr/bin:/bin:$PATH" && ${unsetTokens} && ${stateFence}${autoUpdaterEnv}${byoUnsetEnv}${promptSuggestionEnv}${mcpEnv}${channelSetup}${apiKeyEnv}${claudeConfigEnv}${helperTokenEnvPiece}${agentEgressEnv}${oauthTokenEnv}${providerEnv}${telegramButtonEnv}${stateObserverEnv}${codeModeEnv}${launchedModelEnv}cd "${launchCwd}" && ${claudeBin()} ${continueFlag}${skipFlag}${modelFlag}${disallowedToolsFlag()} ${channelFlag}${worksourceFlags}${bashSandboxFlag}`.trimEnd()
     // The agent's own target: for a per-user agent this is what makes the whole
     // session (and every process inside it) belong to that uid. Passing null here
     // silently started it as the router's user -- measured 2026-08-19: the start

@@ -2,7 +2,7 @@
 // /help away from the Telegram channel plugin so the command hook can answer
 // them. Run for real on a copy of the 0.0.7 plugin excerpt (verbatim blocks,
 // fixtures/telegram-plugin-0.0.7/server.ts.txt) in a scratch plugins cache.
-import { describe, it, expect, beforeEach, afterEach, afterAll } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, afterAll, vi } from 'vitest'
 import { spawnSync } from 'node:child_process'
 import { mkdtempSync, mkdirSync, copyFileSync, readFileSync, writeFileSync, rmSync, existsSync, statSync, renameSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
@@ -11,7 +11,10 @@ import { scratchPatcher } from './helpers/scratch-patcher.js'
 import ts from 'typescript'
 import { checkWriteEvidence, findEvidence, readEvidenceLines } from '../web/write-evidence.js'
 import { telegramPluginPatchStatus } from '../web/system-status.js'
-import { drainTelegramButtonInbox } from '../web/telegram-inbound-replay.js'
+import { deliverRunningLocalTelegramInbox, drainTelegramButtonInbox, readEvidence } from '../web/telegram-inbound-replay.js'
+import { MAIN_AGENT_ID } from '../config.js'
+import { recentTelegramPollPid } from '../channel-coordinator/liveness.js'
+import * as settingFlag from '../setting-flag.js'
 import { getDb, getPendingMessages, initDatabase } from '../db.js'
 
 const ROOT = join(__dirname, '..', '..')
@@ -74,13 +77,13 @@ describe('patch-telegram-plugin.py', () => {
   it('2nd run is a no-op: returns `already`, byte-identical, silent', () => {
     const state = join(cache, 'state.json')
     run(['--state', state])
-    expect(readState(state).files).toEqual([{ version: '0.0.7', path: server, status: 'patched', patches: { d4: 'patched', fwd: 'patched', evid: 'patched', quote: 'patched', silent: 'patched', kbd: 'patched', invis: 'patched', pairtext: 'patched', invitetext: 'patched' } }])
+    expect(readState(state).files).toEqual([{ version: '0.0.7', path: server, status: 'patched', patches: { d4: 'patched', fwd: 'patched', evid: 'patched', 'text-queue': 'patched', 'poll-ready': 'patched', quote: 'patched', silent: 'patched', kbd: 'patched', invis: 'patched', pairtext: 'patched', invitetext: 'patched' } }])
     const once = readFileSync(server, 'utf-8')
     const r = run(['--state', state])
     expect(r.status).toBe(0)
     expect(r.stderr).toBe('')
     expect(readFileSync(server, 'utf-8')).toBe(once)
-    expect(readState(state).files).toEqual([{ version: '0.0.7', path: server, status: 'already', patches: { d4: 'already', fwd: 'already', evid: 'already', quote: 'already', silent: 'already', kbd: 'already', invis: 'already', pairtext: 'already', invitetext: 'already' } }])
+    expect(readState(state).files).toEqual([{ version: '0.0.7', path: server, status: 'already', patches: { d4: 'already', fwd: 'already', evid: 'already', 'text-queue': 'already', 'poll-ready': 'already', quote: 'already', silent: 'already', kbd: 'already', invis: 'already', pairtext: 'already', invitetext: 'already' } }])
   })
 
   it('a changed anchor (plugin update): loud line, THAT patch left out, the other still applied, exit 0', () => {
@@ -95,7 +98,7 @@ describe('patch-telegram-plugin.py', () => {
     expect(text).toContain("bot.command('help', async ctx => {")
     expect(text).toContain('elsokor922-fwd')
     expect(syntaxErrors(text)).toEqual([])
-    expect(readState(state).files[0].patches).toEqual({ d4: 'anchor-missing:status handler', fwd: 'patched', evid: 'patched', quote: 'patched', silent: 'patched', kbd: 'patched', invis: 'patched', pairtext: 'patched', invitetext: 'patched' })
+    expect(readState(state).files[0].patches).toEqual({ d4: 'anchor-missing:status handler', fwd: 'patched', evid: 'patched', 'text-queue': 'patched', 'poll-ready': 'patched', quote: 'patched', silent: 'patched', kbd: 'patched', invis: 'patched', pairtext: 'patched', invitetext: 'patched' })
   })
 
   // #1530 review: owner write commands need evidence the owner's chat sent
@@ -134,7 +137,9 @@ describe('patch-telegram-plugin.py', () => {
   it('evid: upgrades previously patched evidence lines to include the topic exactly once', () => {
     expect(run().status).toBe(0)
     const updated = readFileSync(server, 'utf8')
-    const old = updated.replace('message_thread_id: ctx.message?.is_topic_message ? ctx.message.message_thread_id : undefined, ', '')
+    const old = updated.split('\n').map(line => line.includes('MARVEEN-PATCH(cmd920-evid)')
+      ? line.replace('message_thread_id: ctx.message?.is_topic_message ? ctx.message.message_thread_id : undefined, ', '')
+      : line).join('\n')
     expect(old).not.toBe(updated)
     writeFileSync(server, old)
     expect(run().status).toBe(0)
@@ -444,7 +449,7 @@ describe('kbd: inline answer buttons (c67f5f34)', () => {
     expect(r.stderr).toMatch(/LOUD: reply send options not found exactly once.*the kbd patch left out, the reply tool has no buttons/)
     expect(readFileSync(server, 'utf-8')).not.toContain(KBD)
     // silent anchors on the same send-options line, so it is left out with kbd
-    expect(readState(state).files[0].patches).toEqual({ d4: 'patched', fwd: 'patched', evid: 'patched', quote: 'patched', silent: 'anchor-missing:reply send options', kbd: 'anchor-missing:reply send options', invis: 'patched', pairtext: 'patched', invitetext: 'patched' })
+    expect(readState(state).files[0].patches).toEqual({ d4: 'patched', fwd: 'patched', evid: 'patched', 'text-queue': 'patched', 'poll-ready': 'patched', quote: 'patched', silent: 'anchor-missing:reply send options', kbd: 'anchor-missing:reply send options', invis: 'patched', pairtext: 'patched', invitetext: 'patched' })
   })
 
   it('each of the three new anchors, when moved, leaves every kbd line out on a fresh file', () => {
@@ -715,7 +720,7 @@ type Notification = { method: string; params: { content: string; meta: Record<st
 type EvidenceRec = { chat_id: string; message_id: string | null; text: string; at: number }
 
 // The PATCHED handleInbound of the fixture with a gate that delivers (what gate() says for a paired owner in a private chat).
-function inboundHarness(patched: string, stateDir: string, state: KbdState = kbdState()) {
+function inboundHarness(patched: string, stateDir: string, state: KbdState = kbdState(), onAck?: () => void) {
   const start = patched.indexOf('async function handleInbound(')
   const end = patched.indexOf('// --- Server instructions')
   expect(start).toBeGreaterThan(0)
@@ -725,16 +730,103 @@ function inboundHarness(patched: string, stateDir: string, state: KbdState = kbd
   const markupEdits: Array<{ chat: string; id: number; markup: unknown }> = []
   let markupFails = false
   const bot = { api: {
-    sendChatAction: async () => {}, setMessageReaction: async () => {},
+    sendChatAction: async () => {}, setMessageReaction: async () => { onAck?.() },
     editMessageReplyMarkup: async (chat: string, id: number, markup: unknown) => { markupEdits.push({ chat, id, markup }); if (markupFails) throw new Error('400 message can\'t be edited') },
   } }
+  const handler = ts.transpileModule(patched.slice(start, end), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+  }).outputText
   const handleInbound = new Function('gate', 'PERMISSION_REPLY_RE', 'mcp', 'bot', 'STATE_DIR', 'join', 'writeFileSync', 'statSync', 'renameSync',
-    'marveenKbdAnswered', 'marveenKbdOpen', transpile(patched.slice(start, end)) + '\nreturn handleInbound')(
-    () => ({ action: 'deliver', access: {} }), /^\s*(y|yes|n|no)\s+([a-km-z]{5})\s*$/i, mcp, bot, stateDir, join, writeFileSync, statSync, renameSync,
-    state.answered, state.open) as InboundFn
+    'marveenKbdAnswered', 'marveenKbdOpen', 'require', handler + '\nreturn handleInbound')(
+    () => ({ action: 'deliver', access: onAck ? { ackReaction: '👍' } : {} }), /^\s*(y|yes|n|no)\s+([a-km-z]{5})\s*$/i, mcp, bot, stateDir, join, writeFileSync, statSync, renameSync,
+    state.answered, state.open, require) as InboundFn
   const evidence = (): EvidenceRec[] => readEvidenceLines(stateDir).filter(l => l !== '').map(l => JSON.parse(l) as EvidenceRec)
   return { handleInbound, notifications, evidence, markupEdits, failEdits: () => { markupFails = true } }
 }
+
+describe('durable local Telegram text', () => {
+  const update = (bot = 777, sender = 42, id = 901) => ({
+    me: { id: bot }, from: { id: sender }, chat: { id: -10042 },
+    message: { message_id: id, date: 0, text: 'Szia', is_topic_message: true, message_thread_id: 17 },
+  })
+
+  afterEach(() => {
+    vi.unstubAllEnvs()
+    vi.restoreAllMocks()
+  })
+
+  it('stores the text before ack and hands it off after a delayed restart or a native relaunch, once per bot', async () => {
+    vi.stubEnv('MARVEEN_TELEGRAM_BUTTON_QUEUE', '1')
+    vi.spyOn(settingFlag, 'isSettingOn').mockReturnValue(true)
+    expect(run().status).toBe(0)
+    const dir = join(cache, 'text-inbox')
+    const pending = join(dir, '777_-10042_901.json')
+    const acknowledgements: boolean[] = []
+    const h = inboundHarness(readFileSync(server, 'utf8'), cache, kbdState(),
+      () => acknowledgements.push(existsSync(pending)))
+    await h.handleInbound(update(), 'Szia', undefined)
+    await h.handleInbound(update(), 'Szia', undefined)
+    expect(acknowledgements).toEqual([true, true])
+    expect(readdirSync(dir)).toEqual(['777_-10042_901.json'])
+    expect(h.notifications).toEqual([])
+    expect(h.evidence()).toMatchObject([{ local_inbox: true, message_id: '901' }, { local_inbox: true, message_id: '901' }])
+    expect(readEvidence(cache)).toEqual([])
+
+    await h.handleInbound(update(778), 'Másik bot', undefined)
+    await h.handleInbound(update(777, 99, 902), 'Visszavont hozzáférés', undefined)
+    writeFileSync(join(cache, 'access.json'), JSON.stringify({ groups: { '-10042': { allowFrom: ['42'] } } }))
+    const payload = readFileSync(pending)
+    const dbPath = join(cache, 'durable-text.db')
+    const now = () => Date.now() + 16 * 60_000
+    const deps = { now, listAgents: () => [MAIN_AGENT_ID], stateDirFor: () => cache }
+    initDatabase(dbPath)
+    try {
+      expect((await deliverRunningLocalTelegramInbox(async () => new Set(), deps)).map(o => o.result))
+        .toEqual(['replayed', 'replayed'])
+      expect(readdirSync(dir)).toEqual(['777_-10042_902.json.rejected'])
+      initDatabase(dbPath)
+      writeFileSync(pending, payload) // Crash or retry after the commit and before removal.
+      expect((await deliverRunningLocalTelegramInbox(async () => null, deps)).map(o => o.result))
+        .toEqual(['already-replayed'])
+      const rows = getPendingMessages(MAIN_AGENT_ID)
+      expect(rows).toHaveLength(2)
+      expect(rows.map(row => row.content)).toEqual([
+        expect.stringContaining('message_thread_id="17">\nSzia\n</channel>'),
+        expect.stringContaining('message_thread_id="17">\nMásik bot\n</channel>'),
+      ])
+    } finally { getDb().close() }
+  })
+
+  it('does not acknowledge or notify when it cannot persist a local message', async () => {
+    vi.stubEnv('MARVEEN_TELEGRAM_BUTTON_QUEUE', '1')
+    expect(run().status).toBe(0)
+    writeFileSync(join(cache, 'text-inbox'), '')
+    const acknowledgements: boolean[] = []
+    const h = inboundHarness(readFileSync(server, 'utf8'), cache, kbdState(), () => acknowledgements.push(true))
+    await expect(h.handleInbound(update(), 'Szia', undefined)).rejects.toMatchObject({ code: 'EEXIST' })
+    expect(acknowledgements).toEqual([])
+    expect(h.notifications).toEqual([])
+  })
+})
+
+it('marks only successful Telegram polls for receiver verification', async () => {
+  expect(run().status).toBe(0)
+  const lines = readFileSync(server, 'utf8').split('\n').filter(line => line.includes('MARVEEN-PATCH(poll-ready)'))
+  expect(lines.length).toBeGreaterThan(0)
+  const install = new Function('bot', 'STATE_DIR', 'writeFileSync', 'renameSync', 'join', lines.join('\n'))
+  const next = vi.fn()
+  const signal = new AbortController().signal
+  let transformer: (upstream: typeof next, method: string, payload: object, signal: AbortSignal) => Promise<object>
+  install({ api: { config: { use: (fn: typeof transformer) => { transformer = fn } } } }, cache, writeFileSync, renameSync, join)
+  await transformer!(next.mockResolvedValue({ ok: false, error_code: 409 }), 'getUpdates', {}, signal)
+  await transformer!(next.mockResolvedValue({ ok: true, result: [] }), 'sendMessage', {}, signal)
+  expect(recentTelegramPollPid(cache)).toBeUndefined()
+  const result = await transformer!(next, 'getUpdates', { timeout: 30 }, signal)
+  expect(result).toEqual({ ok: true, result: [] })
+  expect(next).toHaveBeenLastCalledWith('getUpdates', { timeout: 30 }, signal)
+  expect(recentTelegramPollPid(cache)).toBe(process.pid)
+  expect(recentTelegramPollPid(cache, Date.now() + 90_000)).toBeUndefined()
+})
 
 describe('kbd: the callback branch and the delivery of a tap (c67f5f34, card 2676132e N2)', () => {
   let patched = ''
@@ -1535,7 +1627,7 @@ describe('invis: invisible characters (invis1024)', () => {
     expect(text).toContain('MARVEEN-PATCH(cmd920-evid)')
     expect(text).toContain('MARVEEN-PATCH(c67f5f34-kbd)')
     expect(syntaxErrors(text)).toEqual([])
-    expect(readState(state).files[0].patches).toEqual({ d4: 'patched', fwd: 'patched', evid: 'patched', quote: 'patched', silent: 'patched', kbd: 'patched', invis: 'anchor-missing:channel content', pairtext: 'patched', invitetext: 'patched' })
+    expect(readState(state).files[0].patches).toEqual({ d4: 'patched', fwd: 'patched', evid: 'patched', 'text-queue': 'patched', 'poll-ready': 'patched', quote: 'patched', silent: 'patched', kbd: 'patched', invis: 'anchor-missing:channel content', pairtext: 'patched', invitetext: 'patched' })
     const once = readFileSync(server, 'utf-8')
     expect(run(['--state', state]).status).toBe(0)
     expect(readFileSync(server, 'utf-8')).toBe(once)
@@ -1544,7 +1636,7 @@ describe('invis: invisible characters (invis1024)', () => {
   it('the --state JSON names the invis patch like the others', () => {
     const state = join(cache, 'state.json')
     run(['--state', state])
-    expect(readState(state).files[0].patches).toEqual({ d4: 'patched', fwd: 'patched', evid: 'patched', quote: 'patched', silent: 'patched', kbd: 'patched', invis: 'patched', pairtext: 'patched', invitetext: 'patched' })
+    expect(readState(state).files[0].patches).toEqual({ d4: 'patched', fwd: 'patched', evid: 'patched', 'text-queue': 'patched', 'poll-ready': 'patched', quote: 'patched', silent: 'patched', kbd: 'patched', invis: 'patched', pairtext: 'patched', invitetext: 'patched' })
   })
 
   it('system-status measures the invis patch on its own, with this marker', () => {
@@ -1574,10 +1666,10 @@ describe.skipIf(sh === '')('channels.sh wiring (review #1529, point 1)', () => {
     const spawn = code.indexOf('$TMUX new-session -d -s "$SESSION"')
     expect(call).toBeGreaterThan(0)
     expect(spawn).toBeGreaterThan(call)
-    // guarded by the Telegram provider check, directly: no other block in between
-    const cond = code.lastIndexOf('if [ "$CHANNEL_PROVIDER" = "telegram" ]; then', call)
+    // Both primary Telegram and co-listening Telegram need the patch.
+    const cond = code.lastIndexOf('case " $CHANNEL_PROVIDER $CHANNEL_PLUGINS_EXTRA " in\n  *" telegram "*|*" telegram@"*)', call)
     expect(cond).toBeGreaterThan(0)
-    expect(code.slice(cond, call).split('\n').length).toBeLessThanOrEqual(3)
+    expect(code.slice(cond, call).split('\n').length).toBeLessThanOrEqual(4)
     // both branches (own config dir / inherited one) write the state file
     expect(code.split('scripts/patch-telegram-plugin.py" --state "$INSTALL_DIR/store/telegram-plugin-patch.json"').length - 1).toBe(2)
   })

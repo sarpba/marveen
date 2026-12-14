@@ -1212,6 +1212,15 @@ export function initDatabase(dbPathOverride?: string): void {
       PRIMARY KEY (agent_id, bot_id, chat_id, question_id)
     )
   `)
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS telegram_text_receipts (
+      agent_id TEXT NOT NULL,
+      bot_id INTEGER NOT NULL,
+      chat_id INTEGER NOT NULL,
+      message_id INTEGER NOT NULL,
+      PRIMARY KEY (agent_id, bot_id, chat_id, message_id)
+    )
+  `)
   // Composite index for thread-listing queries that filter on (from_agent, to_agent) without a status
   // predicate -- the status index above does not cover these and causes full table scans at scale.
   db.exec(`CREATE INDEX IF NOT EXISTS idx_agent_messages_thread ON agent_messages(from_agent, to_agent, created_at)`)
@@ -5360,6 +5369,28 @@ export function enqueueTelegramButtonAnswer(
     createAgentMessage(from, agent, content, 'telegram reply button')
     return true
   })()
+}
+
+/** A pending file can be read again after a crash between the commit and its removal. */
+export function enqueueTelegramText(
+  from: string, agent: string, botId: number, chatId: number, messageId: number, content: string,
+): boolean {
+  // The caller removes the spool file after this returns. Sync the WAL for
+  // this commit so the message survives a host crash between file removal
+  // and the next checkpoint. Leave the normal setting for other writes.
+  const synchronous = db.pragma('synchronous', { simple: true })
+  db.pragma('synchronous = FULL')
+  try {
+    return db.transaction(() => {
+      const receipt = db.prepare(`
+        INSERT OR IGNORE INTO telegram_text_receipts (agent_id, bot_id, chat_id, message_id)
+        VALUES (?, ?, ?, ?)
+      `).run(agent, botId, chatId, messageId)
+      if (receipt.changes === 0) return false
+      createAgentMessage(from, agent, content, 'telegram local text spool')
+      return true
+    })()
+  } finally { db.pragma(`synchronous = ${synchronous}`) }
 }
 
 export function createAgentMessage(
