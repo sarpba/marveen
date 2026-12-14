@@ -67,7 +67,7 @@ function stepBlock(src: string, step: string, nextStep: string): string {
  * Run the REAL npm-install step with `npm` stubbed by a script that records the
  * `node` it would resolve. Returns whichever node each npm invocation saw.
  */
-function runNpmInstallStep(): { code: number; out: string; nodes: string[] } {
+function runNpmInstallStep(genericAvailable = true): { code: number; out: string; nodes: string[] } {
   const dir = mkdtempSync(join(tmpdir(), 'marveen-nodeabi-'))
   const log = join(dir, 'resolved-node.log')
 
@@ -78,9 +78,11 @@ function runNpmInstallStep(): { code: number; out: string; nodes: string[] } {
   mkdirSync(keg, { recursive: true })
   mkdirSync(generic, { recursive: true })
 
-  for (const [d, label] of [[keg, 'node22'], [generic, 'generic-node26']] as const) {
+  const bins: [string, string, string][] = [[keg, 'node22', 'v22.1.0']]
+  if (genericAvailable) bins.push([generic, 'generic-node26', 'v26.1.0'])
+  for (const [d, label, version] of bins) {
     const p = join(d, 'node')
-    writeFileSync(p, `#!/bin/bash\necho ${label}\n`)
+    writeFileSync(p, `#!/bin/bash\nif [ "$1" = --version ]; then echo ${version}; else echo ${label}; fi\n`)
     chmodSync(p, 0o755)
   }
 
@@ -104,9 +106,11 @@ function runNpmInstallStep(): { code: number; out: string; nodes: string[] } {
     // brew reports the fake keg, the way it does on a machine that has node@22.
     `brew() { if [ "$1" = "--prefix" ] && [ "$2" = "node@22" ]; then echo "${join(dir, 'opt', 'node@22')}"; return 0; fi; return 0; }`,
     'git() { echo 0000000000000000000000000000000000000000; }',
-    // The helper lives just above the step in the script; the slice starts at
-    // the step marker, so carry it in explicitly.
+    sliceShellFn(MACOS, 'node_supported'),
     sliceShellFn(MACOS, 'resolve_service_node'),
+    'resolve_service_node',
+    'export PATH="$NODE_BIN_DIR:$PATH"',
+    'echo "EARLY_NODE=$(node)"',
     stepBlock(MACOS, 'npm-install', 'configuration'),
     'echo REACHED_THE_END',
   ].join('\n')
@@ -178,6 +182,13 @@ describe('install-macos.sh: the native module must be built for the SERVICE node
     expect(code).toBe(0)
   })
 
+  it('runs early Node scripts when Node is available only in the keg', () => {
+    const { code, out, nodes } = runNpmInstallStep(false)
+    expect(code).toBe(0)
+    expect(out).toContain('EARLY_NODE=node22')
+    expect(nodes).toContain('run build --loglevel warn -> node22')
+  })
+
   it('resolves the service node BEFORE it compiles the native module', () => {
     // Source-level guard on the ordering itself: the launchagent step already
     // pins the units to node@22, and that pin is worthless if the module was
@@ -188,5 +199,6 @@ describe('install-macos.sh: the native module must be built for the SERVICE node
     expect(resolve, 'no resolve_service_node helper').toBeGreaterThan(-1)
     expect(rebuild).toBeGreaterThan(-1)
     expect(resolve).toBeLessThan(rebuild)
+    expect(MACOS.indexOf('\nresolve_service_node\n')).toBeLessThan(MACOS.indexOf('MODEL_BACKEND="$(node'))
   })
 })

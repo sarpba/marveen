@@ -1,4 +1,4 @@
-import { mayaEnabled, mayaModel, strataModel, strataModelChoice, strataBaseUrl } from '../../../scripts/lib/maya.mjs'
+import { mayaEnabled, mayaModel, mayaModelChoice, strataModel, strataModelChoice, strataBaseUrl } from '../../../scripts/lib/maya.mjs'
 import { readPlanTokenStatus, type PlanTokenLaunchStatus } from '../plan-token-launch.js'
 import { validateAgentEngine, preflightCodexHome, syncCodexInstructions, omitDefaultCodexIdentity, type AgentEngine } from '../agent-engine.js'
 import { readAgentEngineConfigSafe, validateAgentEngineConfig } from '../agent-config.js'
@@ -45,6 +45,7 @@ import {
   readModelProfileMap,
   writeAgentModelProfile,
   writeAgentModel,
+  validAgentModelChoice,
   readAgentDisplayName,
   writeAgentDisplayName,
   readAgentTagline,
@@ -219,7 +220,7 @@ import { getTokenSummary } from '../token-usage.js'
 import { readAgentTranscript, isTranscriptAllowed } from '../agent-transcript.js'
 import { configDirFor } from '../main-transcript-root.js'
 import { kindAllowed, FORBIDDEN_KIND, mayActAsOwner, mayActAsOwnerOrFirstRun, refuseOwner, OWNER_SESSION_REQUIRED } from './auth.js'
-import { isValidModelId, InvalidModelIdError } from '../../model-id.js'
+import { InvalidModelIdError } from '../../model-id.js'
 
 const execFileAsync = promisify(execFile)
 
@@ -535,6 +536,8 @@ export interface AgentSummary {
   /** The concrete model id this agent resolves to. Unchanged meaning: for a
    *  config that names a `model`, this is exactly what it always was. */
   model: string
+  modelChoice?: string
+  modelLaunchError?: string
   /** Card c755f4b2 Block B: how `model` was arrived at. Metadata only -- it
    *  reports the existing resolution, it does not change it. */
   modelProfile: string | null
@@ -719,6 +722,8 @@ function getAgentSummary(name: string): AgentSummary {
     // MIOAGENTB4-1122 (plan 8.4, D11): an interrupted package update shows, instead of looking like an available one.
     interruptedUpdate: readUpdatingTrace(name),
     model: modelResolution.model,
+    modelChoice: modelResolution.choice,
+    modelLaunchError: modelResolution.launchError,
     modelProfile: typeof agentModelConfig.modelProfile === 'string' ? agentModelConfig.modelProfile : null,
     modelSource: modelResolution.source,
     modelProfileError: modelResolution.error ?? null,
@@ -1163,6 +1168,7 @@ export async function tryHandleAgents(ctx: RouteContext, webDir: string): Promis
       cli: { version: cli.version, measuredAt: cli.measuredAt, error: cli.error, source: cli.source },
       claudeSupport,
       mayaModel: mayaEnabled ? mayaModel : null,
+      mayaChoice: { id: mayaModelChoice, model: mayaModel },
       strataModel: { id: strataModelChoice, model: strataModel, label: 'Strata · Qwen 3.8', baseUrl: strataBaseUrl },
       claude: mayaEnabled ? [] : [
         { id: 'claude-fable-5-2', label: 'Fable 5.2 (legújabb Fable)', minCli: CLAUDE_MODEL_MIN_CLI['claude-fable-5-2'].minCli },
@@ -2938,6 +2944,11 @@ export async function tryHandleAgents(ctx: RouteContext, webDir: string): Promis
       json(res, { error: `Unknown custom provider: ${data.customProvider.trim()}` }, 400)
       return true
     }
+    const incomingProvider = data.customProvider !== undefined ? (data.customProvider || null) : readAgentCustomProvider(name)
+    if (data.model !== undefined && !validAgentModelChoice(data.model, incomingProvider)) {
+      json(res, { error: new InvalidModelIdError(data.model).message }, 400)
+      return true
+    }
     // Checked before the first write too. null clears the field; the main agent keeps the shared listing.
     if (data.skillOverrides !== undefined && data.skillOverrides !== null) {
       const err = isMainChannelsAgent(name) ? 'skillOverrides is not applicable to the main agent' : skillOverridesError(data.skillOverrides)
@@ -3055,21 +3066,7 @@ export async function tryHandleAgents(ctx: RouteContext, webDir: string): Promis
       // PICKERCLIKAPU923: same gate as the picker and the POST, fresh probe.
       const cliGate = await refuseIfCliCannotLaunch(String(data.model))
       if (cliGate) { json(res, cliGate, 422); return true }
-      // When a custom provider is being set (either in this same request or
-      // already persisted), validate the model id to prevent apostrophe/shell
-      // metacharacter breakout from the single-quoted `'${model}'` in the
-      // agent launch command. Same allowlist as everywhere else (MODEL_ID_RE,
-      // model-id.ts) -- a narrower ad-hoc regex here used to 400 the `[1m]`
-      // 1M-context suffix for custom-provider agents even though it is the
-      // install's own default model shape.
-      const incomingProvider = data.customProvider !== undefined ? (data.customProvider || null) : readAgentCustomProvider(name)
-      if (incomingProvider) {
-        if (!isValidModelId(data.model)) {
-          json(res, { error: new InvalidModelIdError(data.model).message }, 400)
-          return true
-        }
-      }
-      writeAgentModel(name, data.model)
+      writeAgentModel(name, data.model, data.customProvider, nextEngineConfig.engine)
     }
     // Card c755f4b2 Block B: optional generic capability tier. An unknown id
     // is a 400, never a persisted value -- storing one would leave the UI
@@ -3094,7 +3091,7 @@ export async function tryHandleAgents(ctx: RouteContext, webDir: string): Promis
         return true
       }
     }
-    if (data.customProvider !== undefined) {
+    if (data.customProvider !== undefined && data.model === undefined) {
       writeAgentCustomProvider(name, data.customProvider || null)
     }
     if (displayNameNext !== undefined) writeAgentDisplayName(name, displayNameNext)
@@ -3128,7 +3125,12 @@ export async function tryHandleAgents(ctx: RouteContext, webDir: string): Promis
       writeAgentClaudePlan(name, planId)
     }
     // The name as stored (cleaned), so the dashboard shows what was saved, not what was typed.
-    json(res, displayNameNext !== undefined ? { ok: true, displayName: readAgentDisplayName(name) } : { ok: true })
+    const savedModel = data.model === undefined ? undefined : resolveAgentModelDetailed(name).model
+    json(res, {
+      ok: true,
+      displayName: displayNameNext === undefined ? undefined : readAgentDisplayName(name),
+      model: savedModel,
+    })
     return true
   }
 

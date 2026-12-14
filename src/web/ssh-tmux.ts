@@ -156,14 +156,15 @@ export function classifyRunStateFromExit(
  */
 export function buildRemoteLaunchCommand(opts: {
   workdir: string
-  model: string
+  model: string | null
   continue: boolean
 }): string {
   const path = 'export PATH="$HOME/.bun/bin:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$PATH"'
   const cont = opts.continue ? '--continue ' : ''
   // CHANSPARE925: no Agent view on remote agents either (parity with every local launch).
   // ROOTRESPAWN1001: evaluated on the REMOTE host, where claude runs.
-  return `${path} && export CLAUDE_CODE_DISABLE_AGENT_VIEW=1 && ${ROOT_SANDBOX_ENV} && cd ${shQuote(opts.workdir)} && claude ${cont}--dangerously-skip-permissions --model ${shQuote(opts.model)}`
+  const modelFlag = opts.model === null ? '' : ` --model ${shQuote(opts.model)}`
+  return `${path} && export CLAUDE_CODE_DISABLE_AGENT_VIEW=1 && ${ROOT_SANDBOX_ENV} && cd ${shQuote(opts.workdir)} && claude ${cont}--dangerously-skip-permissions${modelFlag}`
 }
 
 /**

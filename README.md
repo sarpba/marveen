@@ -11,7 +11,7 @@ Az összefoglaló az eredeti Marveen alapértelmezett `develop` ágához (`85945
 
 ![Marveen Banner](banner.png)
 
-[![Node.js](https://img.shields.io/badge/Node.js-20+-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
+[![Node.js](https://img.shields.io/badge/Node.js-22+-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![SQLite](https://img.shields.io/badge/SQLite-FTS5+Vector-003B57?logo=sqlite&logoColor=white)](https://www.sqlite.org/)
 [![Claude Code](https://img.shields.io/badge/Claude_Code-Anthropic-D97757?logo=anthropic&logoColor=white)](https://claude.ai/code)
@@ -90,15 +90,23 @@ Ha másik modellt töltesz be a Mayán, írd a `/v1/models` által visszaadott a
 
 A fő ágens modelljét az **Ágensek → fő ágens → Beállítások → A fő ágens helyi modellje** menüben választhatod ki. A **Strata · Qwen 3.8** opció a `http://localhost:8080` végpontot használja. A kiválasztott modell a fő ágens újraindításakor lép életbe.
 
+A Strata címét a `STRATA_BASE_URL` beállítással adhatod meg. Docker Compose alapból a gazdagép `http://host.docker.internal:8080` címére kapcsolódik.
+
 Az alágenseknél a **Strata · Qwen 3.8** az új ágens űrlapján és a meglévő ágens **Beállítások → Modell** listájában választható.
 
+Az alágenshez mentett Maya szolgáltató a telepítés alapértelmezett backendjének váltásakor is érvényes marad. Ha egy régi beállítás csak a Maya ismert modellazonosítóját tárolja, Anthropic módban az indítás előtt válaszd ki újra a szolgáltatót az ágens beállításainál.
+
+A [javítási és fejlesztési terv](docs/javitasi-es-fejlesztesi-terv.md) a modellválasztás és a Telegram-kézbesítés ismert hibáit, a tervezett fejlesztéseket és az ellenőrzés lépéseit tartalmazza.
+
 ## Telepítés
+
+Az alábbi parancsok a `sarpba/marveen` tároló `develop` ágát telepítik fejlesztői kipróbáláshoz.
 
 ### macOS / Linux
 
 ```bash
 cd ~
-git clone --branch main https://github.com/Szotasz/marveen.git
+git clone --branch develop https://github.com/sarpba/marveen.git
 cd marveen
 ./install.sh
 ```
@@ -112,12 +120,12 @@ Alapértelmezés szerint a dashboard a 3420-as porton indul (`http://localhost:3
 ### Windows (WSL)
 
 ```powershell
-irm https://raw.githubusercontent.com/Szotasz/marveen/main/install-windows.ps1 | iex
+irm https://raw.githubusercontent.com/sarpba/marveen/develop/install-windows.ps1 | iex
 ```
 
 Vagy manuálisan:
 ```powershell
-git clone --branch main https://github.com/Szotasz/marveen.git
+git clone --branch develop https://github.com/sarpba/marveen.git
 cd marveen
 .\install-windows.ps1
 ```
@@ -126,7 +134,10 @@ A Windows telepítő automatikusan beállítja a WSL-t (Windows Subsystem for Li
 
 > **Ha a PowerShell ablak bezárul / a telepítő nem jut túl a WSL+Ubuntu lépésen:** nyisd meg az Ubuntu-t (Start menü → Ubuntu), majd a WSL Ubuntu shellben futtasd közvetlenül a Linux-telepítőt (a PowerShell wrapper megkerülése):
 > ```bash
-> cd ~ && curl -fsSL https://raw.githubusercontent.com/Szotasz/marveen/main/install-linux.sh -o install.sh && bash install.sh
+> cd ~
+> git clone --branch develop https://github.com/sarpba/marveen.git
+> cd marveen
+> ./install-linux.sh
 > ```
 > Ez a megbízható út, ha a `wsl.exe`/Windows-claude környezet összeakad.
 
@@ -328,22 +339,15 @@ To revoke a device, delete the line whose comment matches its id (`marveen-remot
 
 ### VPS / AWS EC2 telepítés (szerver)
 
-Linux VPS-en (Ubuntu 22+, Debian 12+) az `./install.sh` automatikusan az `install-linux.sh`-t futtatja. Headless szerveren a bejelentkezéshez OAuth token kell, mert nincs böngésző.
+Linux VPS-en (Ubuntu 22+, Debian 12+) kövesd a fenti Linux-telepítést. Az alapértelmezett Maya mód a helyi modellvégpontot használja, és nem kér Claude-fiókot.
 
-```bash
-# 1. A SAJÁT gépeden (ahol van böngésző):
-claude setup-token
-# Másold ki a generált tokent (sk-ant-oat01-...)
+Anthropic módhoz futtasd böngészős gépen a `claude setup-token` parancsot. A VPS-en a telepítő indítása előtt állítsd be a checkout `.env` fájljában:
 
-# 2. A VPS-en:
-export CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-...
-cd ~
-git clone --branch main https://github.com/Szotasz/marveen.git
-cd marveen
-./install.sh    # automatikusan install-linux.sh-t futtat
+```dotenv
+MARVEEN_MODEL_BACKEND=anthropic
 ```
 
-A token 1 évig érvényes. Ne állíts be `ANTHROPIC_API_KEY`-t mellé.
+Add meg a tokent a telepítő hitelesítési lépésénél, vagy add át a `CLAUDE_CODE_OAUTH_TOKEN` környezeti változóban.
 
 **Fontos VPS-specifikus tudnivalók:**
 - **RAM**: legalább 2 GB ajánlott (t3.small). 1 GB-os gépen az npm build swap nélkül elbukhat -- a telepítő figyelmeztet és felajánl swap-létrehozást.
@@ -355,8 +359,8 @@ A token 1 évig érvényes. Ne állíts be `ANTHROPIC_API_KEY`-t mellé.
 ## Követelmények
 
 - macOS, Linux, vagy Windows 10/11 (WSL-lel)
-- Node.js 20+
-- Claude Code CLI (Claude Max/Pro előfizetés szükséges)
+- Node.js 22+
+- Claude Code CLI (Claude-előfizetés Anthropic módban szükséges)
 - Telegram fiók vagy Slack workspace
 
 ## Közösség és támogatás

@@ -1,9 +1,9 @@
-import { mayaEnabled, mayaModel, mayaShellEnv, strataModel, strataModelChoice, strataShellEnv } from '../../scripts/lib/maya.mjs'
+import { isKnownMayaModel, mayaEnabled, mayaModel, mayaShellEnvFor, strataModelChoice, strataShellEnv } from '../../scripts/lib/maya.mjs'
 import { CHANNEL_TOKEN_UNSET, codexRelayDir } from './agent-engine.js'
 import { existsSync, readFileSync, mkdirSync, writeFileSync, readdirSync, lstatSync, symlinkSync, rmSync, realpathSync, renameSync, statSync, chmodSync, mkdtempSync, unlinkSync, readlinkSync, openSync, fstatSync, readSync, closeSync, fchmodSync, constants, constants as fsConstants } from 'node:fs'
 import { encodeClaudeProjectDir, projectDirHasSession } from '../claude-project-dir.js'
 import { join, dirname, resolve } from 'node:path'
-import { homedir, tmpdir } from 'node:os'
+import { homedir, tmpdir, userInfo } from 'node:os'
 import { execFile, execFileSync, spawn } from 'node:child_process'
 import { brokerExecFile, brokerExecFileSync, isReadOnlyTmuxChain, spawnBrokerActive } from './spawn-broker.js'
 import { randomBytes } from 'node:crypto'
@@ -2044,9 +2044,11 @@ export function shSingleQuote(value: string): string {
  */
 export type ProviderKind = 'strata' | 'maya' | 'claude' | 'deepseek' | 'minimax' | 'openrouter' | 'ollama' | 'custom'
 
-function builtInLocalProvider(model: string): string {
+function builtInLocalProvider(model: string, provider?: 'maya' | 'claude'): string {
+  if (provider === 'maya') return mayaShellEnvFor(model)
+  if (provider === 'claude') return ''
   if (model === strataModelChoice) return strataShellEnv
-  return mayaEnabled && model === mayaModel ? mayaShellEnv : ''
+  return mayaEnabled && model === mayaModel ? mayaShellEnvFor(model) : ''
 }
 
 export function resolveProviderEnv(
@@ -2054,6 +2056,7 @@ export function resolveProviderEnv(
   /** A titok SHELL-HIVATKOZASA (pl. `"$(cat '/ut')"`), NEM az erteke. Lasd `launchSecretRef`. */
   secretShellRef: (id: string) => string | null,
   customProviderDef?: CustomProviderDef | null,
+  builtInProvider?: 'maya' | 'claude',
 ): { provider: ProviderKind; exportsStr: string } {
   // Generic custom-provider env: built from the provider definition stored in
   // store/custom-providers.json. Only Anthropic-Messages-compatible endpoints
@@ -2084,8 +2087,10 @@ export function resolveProviderEnv(
       exportsStr: `export ANTHROPIC_BASE_URL="${customProviderDef.baseUrl}" && ${headerExport}export ANTHROPIC_MODEL=${shSingleQuote(model)} && `,
     }
   }
-  const local = builtInLocalProvider(model)
+  const local = builtInLocalProvider(model, builtInProvider)
   if (local) return { provider: local === strataShellEnv ? 'strata' : 'maya', exportsStr: local + ' && ' }
+  if (builtInProvider === 'claude' && !model.startsWith('claude-')) throw new Error('The saved model does not match the Claude provider.')
+  if (!builtInProvider && isKnownMayaModel(model)) throw new Error('Ambiguous Maya model. Select the model provider explicitly.')
   const isClaude = model.startsWith('claude-')
   const isDeepseek = model.startsWith('deepseek-')
   const isMinimax = model.startsWith('minimax-')
@@ -2534,6 +2539,18 @@ export function agentHasChannel(name: string): boolean {
   return false
 }
 
+function strataTelegramUserError(name: string, model: string): string | null {
+  if (model !== strataModelChoice || SUBAGENT_INBOX_TEE || readAgentCustomProvider(name)) return null
+  const runAsUser = readAgentRunAsUser(name)
+  if (!runAsUser || runAsUser === userInfo().username || readAgentRemoteHost(name)) return null
+  const telegram = resolveAgentProvider(name) === 'telegram'
+    ? agentHasChannel(name)
+    : readAgentExtraChannels(name).includes('telegram')
+      && !!readChannelToken('telegram', join(channelStateDir('telegram', agentDir(name)), '.env'))
+  if (!telegram) return null
+  return `Agent "${name}": the Strata Telegram inbox requires the dashboard's OS user. Change the launch user, model, or Telegram channel before restarting.`
+}
+
 // The mcp-list-channel warning's reader (ensureMcpListChannelSection): the primary channel, or a configured co-listen
 // one (AGENTEXTRACH1006). An extra counts by configuration alone, so a doubtful case keeps the warning.
 export function agentMayCarryChannel(name: string): boolean {
@@ -2553,6 +2570,8 @@ function startRemoteAgentProcess(
   host: string,
   workdir: string,
   opts: { fresh?: boolean },
+  model: string,
+  env: string,
 ): { ok: boolean; error?: string } {
   const state = agentRunState(name)
   if (state === 'running') return { ok: false, error: 'Agent is already running' }
@@ -2590,10 +2609,7 @@ function startRemoteAgentProcess(
     logger.info({ name, host }, 'remote agent opted out of --continue (agent-config.json "continue": false), launching fresh')
   }
 
-  const model = readAgentModel(name)
-  const env = readAgentCustomProvider(name) ? '' : builtInLocalProvider(model)
-  const apiModel = env === strataShellEnv ? strataModel : model
-  const remoteLaunch = buildRemoteLaunchCommand({ workdir, model: apiModel, continue: hasPriorSession })
+  const remoteLaunch = buildRemoteLaunchCommand({ workdir, model: env ? null : model, continue: hasPriorSession })
   const cmd = env ? env + ' && ' + remoteLaunch : remoteLaunch
 
   try {
@@ -2988,9 +3004,12 @@ export async function startAgentProcess(name: string, opts: StartOpts = {}): Pro
   // token (see agent-oauth-token-file.ts). Absent field -> 'unset' -> every
   // branch below runs exactly as before.
   const resolvedModel = resolveAgentModelDetailed(name)
+  const modelError = resolvedModel.launchError ?? strataTelegramUserError(name, resolvedModel.model)
+  if (modelError) return { ok: false, error: modelError }
   const customProviderId = readAgentCustomProvider(name)
-  const usesLocalModel = !customProviderId && builtInLocalProvider(resolvedModel.model) !== ''
-  const usesStrata = !customProviderId && resolvedModel.model === strataModelChoice
+  const localProviderEnv = customProviderId ? '' : builtInLocalProvider(resolvedModel.model, resolvedModel.provider)
+  const usesLocalModel = localProviderEnv !== ''
+  const usesStrata = localProviderEnv === strataShellEnv
   const ownOauth = usesLocalModel ? { kind: 'unset' as const } : decideOwnOauthToken({
     rawConfigJson: readFileOr(join(dir, 'agent-config.json'), '{}'),
     isMainAgent: name === MAIN_AGENT_ID,
@@ -3036,7 +3055,7 @@ export async function startAgentProcess(name: string, opts: StartOpts = {}): Pro
   }
 
   if (remote.host && remote.workdir) {
-    return startRemoteAgentProcess(name, remote.host, remote.workdir, opts)
+    return startRemoteAgentProcess(name, remote.host, remote.workdir, opts, resolvedModel.model, localProviderEnv)
   }
 
   // AGENTISO1123 (PR-A): an explicitly configured security profile that is missing or unreadable refuses the start
@@ -3177,7 +3196,9 @@ export async function startAgentProcess(name: string, opts: StartOpts = {}): Pro
     // custom Anthropic-compatible endpoint.
     // DEFAULTCLIGUARD927: an agent that resolved no model of its own launches
     // the install default, guarded against a CLI that cannot run it.
-    const rawModel = resolvedModel.source === 'default' ? await launchableInstallDefault(`agent:${name}`) : resolvedModel.model
+    const rawModel = resolvedModel.source === 'default' && !usesLocalModel
+      ? await launchableInstallDefault(`agent:${name}`)
+      : resolvedModel.model
     // isCustom is true whenever an id is set -- even if the definition is missing.
     // The guard below catches the missing-definition case and aborts before any
     // string-pattern discriminator runs, so a deleted provider never silently
@@ -3237,7 +3258,7 @@ export async function startAgentProcess(name: string, opts: StartOpts = {}): Pro
       providerEnv = resolveProviderEnv(model, (id) => {
         const ertek = (getSecret(id) ?? '').trim()
         return ertek ? launchSecretRef(`${name}.${id}`, ertek) : null
-      }, customProviderDef).exportsStr
+      }, customProviderDef, resolvedModel.provider).exportsStr
     } catch (err) {
       // Custom-provider vault key missing (deleted from the vault after the
       // provider was configured). Abort launch with a clear error rather than
@@ -3884,7 +3905,8 @@ export async function startAgentProcess(name: string, opts: StartOpts = {}): Pro
     // path the primary is absent from the list and only the extras remain.
     // Strata gets Telegram through the local inbox. Keep the plugin loaded for reply tools.
     const telegramViaInbox = usesStrata && !SUBAGENT_INBOX_TEE
-    if (telegramViaInbox && ((hasChannel && agentProvider === 'telegram') || extraLaunch.providers.includes('telegram'))) {
+      && ((hasChannel && agentProvider === 'telegram') || extraLaunch.providers.includes('telegram'))
+    if (telegramViaInbox) {
       try {
         execFileSync('python3', [join(PROJECT_ROOT, 'scripts', 'patch-telegram-plugin.py')], {
           env: { ...process.env, CLAUDE_CONFIG_DIR: claudeConfigDir ?? join(homedir(), '.claude') },
@@ -3968,8 +3990,11 @@ export async function startAgentProcess(name: string, opts: StartOpts = {}): Pro
     // FLEETVENV923: the fleet venv's bin/ goes FIRST so its python3 beats the
     // Homebrew one that carries no packages.
     const venvPathPrefix = fleetVenvPathPrefix()
-    const modelFlag = usesStrata ? '' : `--model ${shSingleQuote(model)}`
-    const buildLaunchCmd = (launchCwd: string) => `${umaskPrefix}export PATH="${venvPathPrefix}/opt/homebrew/bin:$HOME/.bun/bin:/usr/local/bin:/usr/bin:/bin:$PATH" && ${unsetTokens} && ${stateFence}${autoUpdaterEnv}${byoUnsetEnv}${promptSuggestionEnv}${mcpEnv}${channelSetup}${apiKeyEnv}${claudeConfigEnv}${helperTokenEnvPiece}${agentEgressEnv}${oauthTokenEnv}${providerEnv}${stateObserverEnv}${codeModeEnv}cd "${launchCwd}" && ${claudeBin()} ${continueFlag}${skipFlag}${modelFlag}${disallowedToolsFlag()} ${channelFlag}${worksourceFlags}${bashSandboxFlag}`.trimEnd()
+    const modelFlag = usesLocalModel ? '' : `--model ${shSingleQuote(model)}`
+    const telegramButtonEnv = telegramViaInbox
+      ? 'export MARVEEN_TELEGRAM_BUTTON_QUEUE=1 && '
+      : 'unset MARVEEN_TELEGRAM_BUTTON_QUEUE && '
+    const buildLaunchCmd = (launchCwd: string) => `${umaskPrefix}export PATH="${venvPathPrefix}/opt/homebrew/bin:$HOME/.bun/bin:/usr/local/bin:/usr/bin:/bin:$PATH" && ${unsetTokens} && ${stateFence}${autoUpdaterEnv}${byoUnsetEnv}${promptSuggestionEnv}${mcpEnv}${channelSetup}${apiKeyEnv}${claudeConfigEnv}${helperTokenEnvPiece}${agentEgressEnv}${oauthTokenEnv}${providerEnv}${telegramButtonEnv}${stateObserverEnv}${codeModeEnv}cd "${launchCwd}" && ${claudeBin()} ${continueFlag}${skipFlag}${modelFlag}${disallowedToolsFlag()} ${channelFlag}${worksourceFlags}${bashSandboxFlag}`.trimEnd()
     // The agent's own target: for a per-user agent this is what makes the whole
     // session (and every process inside it) belong to that uid. Passing null here
     // silently started it as the router's user -- measured 2026-08-19: the start
@@ -4234,6 +4259,9 @@ export async function restartAgentProcess(
     return { ok: false, error: 'A restart is already in flight for this agent' }
   }
   try {
+    const resolved = resolveAgentModelDetailed(name)
+    const modelError = resolved.launchError ?? strataTelegramUserError(name, resolved.model)
+    if (modelError) return { ok: false, error: modelError }
     // RESTARTWAKE927: a fresh restart brings its own directive (the context
     // guard's resume prompt); a wake still owed by an earlier --continue
     // restart must not land in that session as a second instruction.

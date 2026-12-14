@@ -65,7 +65,7 @@ it('the sub-agent list is exactly the plan\'s: the root .env, five store files, 
         'inbox-draining-*.jsonl', 'allowlist.json', 'pending.json', 'audit.jsonl', 'own-threads.json', 'bot.pid', 'coordinator.pid',
         // SLACKOUTDM1007: the Slack plugin's persisted allowFrom DMs and their atomic-write temporary name
         'delivered-dms.json', 'delivered-dms.json.tmp.*',
-        'progress', 'approved'].map((f) => `${b}/*/${f}`)),
+        'progress', 'approved', 'button-inbox'].map((f) => `${b}/*/${f}`)),
       // TGINREPLAYGATE1104: the Telegram state directories above the evidence log, as targets only
       'agents/*/.claude/channels/telegram', 'agents/*/.claude/channels',
       // GATEFILES1110: any agent's agent-config.json

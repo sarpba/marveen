@@ -1,4 +1,4 @@
-import { mayaEnabled, mayaModel } from '../scripts/lib/maya.mjs'
+import { mayaEnabled, mayaModel, mayaModelChoice, strataModelChoice } from '../scripts/lib/maya.mjs'
 import { homedir } from 'node:os'
 import { CLAUDE_CONFIG_DIR_ALLOWED, expandAndValidateConfigDir, hasParentTraversal } from './config-dir-path.js'
 import { alertChatFormatError, alertChatProviderOf, OWNER_ALERT_CHAT_KEY } from './alert-chat-format.js'
@@ -310,8 +310,7 @@ function validFusionWeight(v: string): string | null {
   return Number.isFinite(n) && n >= 0 && n <= 10 ? null : '0 és 10 közötti szám szükséges (pl. 0.5).'
 }
 
-// The Claude models an agent / worker setting may pick. Shared by DEFAULT_AGENT_MODEL and
-// MARVEEN_WORKER_MODEL_FAST so the two pickers can never drift apart (WORKERMODELFAST1109).
+// Model IDs accepted by the general agent default and package installer.
 export const AGENT_MODEL_CHOICES: readonly string[] = [
   ...(mayaEnabled ? [mayaModel] : []),
   // Opus 5.5: ONLY the 1M variant is offered (owner decision 2026-09-23, Marveen 28541).
@@ -1680,11 +1679,14 @@ export const SETTINGS_REGISTRY: SettingDefinition[] = [
     key: 'MARVEEN_WORKER_MODEL_FAST',
     type: 'string',
     default: '',
-    description: 'A GYORS háttér-worker session modellje. Üresen ugyanaz a lánc dönt, mint a lassú workernél, tehát a beállítás nélkül semmi nem változik. A gyors session rövid, társalgási feladatokat kap, azokra elég egy kisebb modell. A CLI-indíthatósági őr erre is lefut. A módosítás a szolgáltatás újraindításakor lép életbe.',
+    description: mayaEnabled
+      ? 'A gyors háttérmunkás modellje. Maya módban a Maya és a Strata választható. Üresen a lassú munkás beállításait örökli. A dashboard újraindítása után a munkás szabad munkamenetben vált modellt.'
+      : 'A gyors háttérmunkás modellje. Üresen a lassú munkás beállításait örökli. A dashboard újraindítása után a munkás szabad munkamenetben vált modellt.',
     module: 'agents',
     secret: false,
     requiresRestart: true,
-    valueSet: ['', ...AGENT_MODEL_CHOICES],
+    valueSet: ['', mayaModelChoice, strataModelChoice, ...(mayaEnabled ? [] : AGENT_MODEL_CHOICES)],
+    ownerGated: true,
   },
   // --- Claude plans module (PR2b/PR2c) ---
   // Gates BOTH POST /api/claude-plans/rotate (returns 409 while off) and the

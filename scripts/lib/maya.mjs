@@ -14,14 +14,19 @@ if (!['maya', 'anthropic'].includes(backend)) throw new Error('Unknown MARVEEN_M
 export const mayaEnabled = backend === 'maya'
 const shippedModel = 'deepseek-v4.1-flash-unsloth-ud-q4_k_xl-kiwimaker-abliterated'
 export const mayaModel = process.env.MAYA_MODEL || settings.MAYA_MODEL || shippedModel
+export const mayaModelChoice = 'maya:default'
+export const mayaFixedModelPrefix = 'maya:model:'
+export function isKnownMayaModel(model) {
+  return model === mayaModel || model === shippedModel
+}
 export function localModelFor(model) {
-  return mayaEnabled && (model.startsWith('claude-') || model === shippedModel) ? mayaModel : model
+  return mayaEnabled && (model.startsWith('claude-') || isKnownMayaModel(model)) ? mayaModel : model
 }
 export const mayaBaseUrl = (process.env.MAYA_BASE_URL || settings.MAYA_BASE_URL || 'http://127.0.0.1:8079').replace(/\/+$/, '')
 
 // The CLI needs an auth marker even for a local server that accepts anonymous requests.
 export const strataModel = 'qwen3.8-flash-next-huihui-v2-abliterated-ud-q4_k_xl'
-export const strataBaseUrl = 'http://localhost:8080'
+export const strataBaseUrl = (process.env.STRATA_BASE_URL || settings.STRATA_BASE_URL || 'http://localhost:8080').replace(/\/+$/, '')
 // The selector must distinguish Strata from another endpoint serving the same model ID.
 export const strataModelChoice = 'strata:' + strataModel
 export const strataContextTokens = 262144
@@ -59,6 +64,9 @@ function shellEnv(settings) {
 }
 
 export const mayaShellEnv = shellEnv(mayaSettings)
+export function mayaShellEnvFor(model) {
+  return model === mayaModel ? mayaShellEnv : shellEnv(localModelEnv(mayaBaseUrl, model, 'maya-local'))
+}
 const strataSettings = {
   ...localModelEnv(strataBaseUrl, strataModel, 'strata-local'),
   CLAUDE_CODE_MAX_CONTEXT_TOKENS: String(strataContextTokens),

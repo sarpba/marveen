@@ -41,20 +41,21 @@
  * '0' until the owner turns it on.
  */
 
-import { lstatSync, readFileSync } from 'node:fs'
-import { readdir, readFile, stat } from 'node:fs/promises'
+import { constants, lstatSync, readFileSync } from 'node:fs'
+import { execFile } from 'node:child_process'
+import { open, readdir, readFile, rename, stat } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, sep } from 'node:path'
-import { strataModelChoice } from '../../scripts/lib/maya.mjs'
-import { mainLocalModel } from './main-local-model.js'
+import { promisify } from 'node:util'
 import { logger } from '../logger.js'
-import { PROJECT_ROOT, MAIN_AGENT_ID, CHANNEL_PROVIDER, SUBAGENT_INBOX_TEE } from '../config.js'
+import { PROJECT_ROOT, MAIN_AGENT_ID } from '../config.js'
+import { makeLazyBinResolver } from '../platform.js'
 import { isSettingOn } from '../setting-flag.js'
 import { channelStateDir } from '../channel-provider.js'
 import { buildHandoffContent } from '../channel-coordinator.js'
 import { COORDINATOR_AGENT_ID } from '../channel-coordinator/ingest.js'
-import { createAgentMessage, hasAgentMessageContaining } from '../db.js'
-import { agentDir, listAgentNames, readAgentCustomProvider, readAgentEngineConfigSafe, readAgentExtraChannels, readAgentModel, readAgentRemoteConfig } from './agent-config.js'
-import { isAgentRunning, resolveAgentProvider, sessionExistsOnHost } from './agent-process.js'
+import { createAgentMessage, enqueueTelegramButtonAnswer, hasAgentMessageContaining } from '../db.js'
+import { agentDir, listAgentNames } from './agent-config.js'
+import { agentSessionName, isAgentRunning, resolveAgentProvider } from './agent-process.js'
 import { MAIN_CHANNELS_SESSION } from './main-agent.js'
 import { transcriptDirsFor as intakeTranscriptDirsFor } from './channel-intake-monitor.js'
 import { EVIDENCE_FILE } from './write-evidence.js'
@@ -81,6 +82,7 @@ export interface EvidenceEntry {
   text: string
   senderId?: string
   forwarded?: boolean
+  threadId?: number
   /** Epoch ms, the plugin's Date.now() when it handed the message to Claude Code. */
   at: number
 }
@@ -140,11 +142,13 @@ export function parseEvidenceLines(raw: string): EvidenceEntry[] {
     const prev = byKey.get(key)
     const senderId = idString(r['user_id'], /^\d{1,16}$/)
     const forwarded = r['forwarded']
+    const threadId = Number(idString(r['message_thread_id'], /^\d{1,16}$/))
     if (!prev || at < prev.at) {
       byKey.set(key, {
         chatId, messageId, text, at,
         ...(senderId !== null ? { senderId } : {}),
         ...(typeof forwarded === 'boolean' ? { forwarded } : {}),
+        ...(Number.isSafeInteger(threadId) && threadId > 0 ? { threadId } : {}),
       })
     }
   }
@@ -233,8 +237,9 @@ export function ownedWithoutSymlinks(root: string, path: string, uid: number | n
  * messages are replayed, and an install may hand it to an admin user so the
  * agent cannot widen its own allowlist.
  */
-export function stateFilesTrustedIn(root: string, stateDir: string, uid: number | null): boolean {
-  const evidence = [join(stateDir, EVIDENCE_FILE)]
+export function stateFilesTrustedIn(root: string, stateDir: string, uid: number | null, allowMissingEvidence = false): boolean {
+  const current = join(stateDir, EVIDENCE_FILE)
+  const evidence = !allowMissingEvidence || pathEntryExists(current) ? [current] : []
   const rotated = join(stateDir, `${EVIDENCE_FILE}.1`)
   if (pathEntryExists(rotated)) evidence.push(rotated)
   const access = join(stateDir, 'access.json')
@@ -243,6 +248,51 @@ export function stateFilesTrustedIn(root: string, stateDir: string, uid: number 
       && ownedWithoutSymlinks(root, access, null) && lstatSync(access).isFile()
   } catch {
     return false
+  }
+}
+
+function positiveId(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0
+}
+
+/** Transfer the plugin's durable button answers into the SQLite delivery queue. */
+export async function drainTelegramButtonInbox(agent: string, root: string, stateDir: string, access: Record<string, unknown> | null): Promise<void> {
+  if (!access || access.dmPolicy === 'disabled' || !Array.isArray(access.allowFrom)) return
+  const uid = process.getuid?.() ?? null
+  const dir = join(stateDir, 'button-inbox')
+  if (!ownedWithoutSymlinks(root, dir, uid) || !lstatSync(dir).isDirectory()) return
+  for (const name of await readdir(dir)) {
+    if (!/^[1-9]\d{0,15}-[1-9]\d{0,15}-[1-9]\d{0,15}\.json$/.test(name)) continue
+    const path = join(dir, name)
+    try {
+      const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+      let raw: string
+      try {
+        const info = await file.stat()
+        if (!info.isFile() || (uid !== null && info.uid !== uid) || info.size > 4096) continue
+        raw = await file.readFile('utf8')
+      } finally { await file.close() }
+      const answer = JSON.parse(raw) as Record<string, unknown> | null
+      if (!answer || answer.kind !== 'keyboard_answer') continue
+      const { bot_id: bot, chat_id: chat, question_id: question, callback_id: callback, text, at } = answer
+      if (!positiveId(bot) || !positiveId(chat) || !positiveId(question) || !positiveId(at) || at > Date.now() + 60_000
+          || name !== `${bot}-${chat}-${question}.json` || typeof callback !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(callback)
+          || typeof text !== 'string' || text.length === 0 || text.length > 512) continue
+      if (!access.allowFrom.some(value => String(value) === String(chat))) {
+        await rename(path, path + '.rejected')
+        continue
+      }
+      const content = buildHandoffContent({
+        kind: 'keyboard_answer', chat_id: chat, user_id: chat, username: null,
+        message_id: null, tg_date: Math.floor(at / 1000),
+        content: text.replace(/[\u200b\u202a-\u202e\u2060-\u2069\ufeff\u{e0000}-\u{e007f}]/gu, ''),
+        meta: { reply_to_message_id: question, message_thread_id: answer.thread_id },
+      })
+      enqueueTelegramButtonAnswer(COORDINATOR_AGENT_ID, agent, bot, chat, question, content)
+      await rename(path, path + '.done')
+    } catch (err) {
+      logger.debug({ agent, code: (err as NodeJS.ErrnoException)?.code }, 'telegram-inbox: could not transfer a reply button')
+    }
   }
 }
 
@@ -346,8 +396,8 @@ export function buildReplayContent(e: EvidenceEntry, localDelivery = false): str
     message_id: Number(e.messageId),
     content: localDelivery ? e.text.replace(/[\u200b\u202a-\u202e\u2060-\u2069\ufeff\u{e0000}-\u{e007f}]/gu, '') : e.text,
     tg_date: Math.floor(e.at / 1000),
-    meta: localDelivery ? { forwarded: e.forwarded !== false } : undefined,
-  }, false)
+    meta: localDelivery ? { forwarded: e.forwarded !== false, message_thread_id: e.threadId } : undefined,
+  }, localDelivery ? undefined : false)
 }
 
 // `${agent}|${chatId}|${messageId}` -> the evidence `at`: messages already
@@ -364,7 +414,7 @@ function resolveDeps(over: Partial<ReplayDeps> | undefined, localDelivery: boole
     now: () => Date.now(),
     enabled: () => isSettingOn('TELEGRAM_INBOUND_REPLAY_ENABLED'),
     listAgents: () => listAgentNames(),
-    acceptsAgent: localDelivery ? name => name === MAIN_AGENT_ID : name => name !== MAIN_AGENT_ID && !usesStrataInbox(name),
+    acceptsAgent: localDelivery ? name => name === MAIN_AGENT_ID : name => name !== MAIN_AGENT_ID,
     // resolveAgentProvider, not the raw per-agent field: an agent without a
     // channelProvider in its agent-config.json runs on the install's provider.
     isTelegramAgent: name => resolveAgentProvider(name) === 'telegram',
@@ -396,22 +446,30 @@ export async function replayMissedInbound(deps?: Partial<ReplayDeps>, localDeliv
   const outcomes: ReplayOutcome[] = []
   for (const agent of d.listAgents()) {
     try {
-      if (!d.acceptsAgent(agent)) continue
+      const acceptsText = d.acceptsAgent(agent)
+      if (!acceptsText && !localDelivery) continue
       if (!d.isTelegramAgent(agent) || (!localDelivery && !d.isRunning(agent))) continue
       const stateDir = d.stateDirFor(agent)
+      const hasButtonInbox = localDelivery && pathEntryExists(join(stateDir, 'button-inbox'))
+      if (!acceptsText && !hasButtonInbox) continue
       // Checked on the files, not on the agent's config: an agent under its own
       // OS user may be able to write that config too.
       if (!d.stateFilesTrusted(agent, stateDir)) {
         logger.debug({ agent }, 'telegram-inbound-replay: state files not trusted (symlink or other owner), agent skipped')
         continue
       }
+      const access = localDelivery ? readAccess(stateDir) : null
+      if (hasButtonInbox) {
+        const root = agent === MAIN_AGENT_ID ? dirname(stateDir) : agentDir(agent)
+        await drainTelegramButtonInbox(agent, root, stateDir, access)
+      }
+      if (!acceptsText) continue
       const fresh = readEvidence(stateDir).filter(e =>
         now - e.at <= REPLAY_LOOKBACK_MS
         && now - e.at >= (localDelivery ? 0 : REPLAY_GRACE_MS)
         && !settled.has(`${agent}|${e.chatId}|${e.messageId}`))
       if (fresh.length === 0 || (localDelivery && !d.isRunning(agent))) continue
 
-      const access = localDelivery ? readAccess(stateDir) : null
       const allowed = localDelivery ? null : allowedChatIds(stateDir)
       if (!access && !allowed) {
         logger.debug({ agent }, 'telegram-inbound-replay: access.json unreadable, agent skipped')
@@ -454,12 +512,48 @@ export async function replayMissedInbound(deps?: Partial<ReplayDeps>, localDeliv
   return outcomes
 }
 
-function usesStrataInbox(name: string): boolean {
-  if (SUBAGENT_INBOX_TEE || readAgentCustomProvider(name) || readAgentModel(name) !== strataModelChoice) return false
-  if (readAgentEngineConfigSafe(name).engine !== 'claude') return false
-  const remote = readAgentRemoteConfig(name)
-  return !(remote.host && remote.workdir)
-    && (resolveAgentProvider(name) === 'telegram' || readAgentExtraChannels(name).includes('telegram'))
+export function localTelegramInboxSessions(panes: string): Set<string> {
+  const sessions = new Set<string>()
+  for (const line of panes.split('\n')) {
+    const [session, dead, local] = line.split('\t')
+    if (session && dead === '0' && local === '1') sessions.add(session)
+  }
+  return sessions
+}
+
+const execFileAsync = promisify(execFile)
+const tmuxBin = makeLazyBinResolver('tmux')
+
+async function runningLocalTelegramInboxSessions(): Promise<Set<string> | null> {
+  try {
+    // Let tmux match the launcher marker. Only the session name and flags
+    // cross the process boundary, even when the command includes launch credentials.
+    const { stdout } = await execFileAsync(tmuxBin(), [
+      'list-panes', '-a', '-F', '#{session_name}\t#{pane_dead}\t#{m:*export MARVEEN_TELEGRAM_BUTTON_QUEUE=1 &&*,#{pane_start_command}}',
+    ], { encoding: 'utf8', timeout: 1_000 })
+    return localTelegramInboxSessions(stdout)
+  } catch { return null }
+}
+
+export async function deliverRunningLocalTelegramInbox(
+  readSessions = runningLocalTelegramInboxSessions, deps?: Partial<ReplayDeps>,
+): Promise<ReplayOutcome[]> {
+  const checkedAt = Date.now()
+  const sessions = await readSessions()
+  const usesInbox = (name: string) => sessions?.has(name === MAIN_AGENT_ID ? MAIN_CHANNELS_SESSION : agentSessionName(name)) === true
+  return replayMissedInbound({
+    enabled: () => true,
+    now: () => checkedAt,
+    listAgents: () => [MAIN_AGENT_ID, ...listAgentNames()],
+    acceptsAgent: usesInbox,
+    isTelegramAgent: () => true,
+    isRunning: usesInbox,
+    stateDirFor: name => channelStateDir('telegram', name === MAIN_AGENT_ID ? undefined : agentDir(name)),
+    stateFilesTrusted: (name, stateDir) => stateFilesTrustedIn(
+      name === MAIN_AGENT_ID ? dirname(stateDir) : agentDir(name), stateDir, process.getuid?.() ?? null, true,
+    ),
+    ...deps,
+  }, true)
 }
 
 /** The Telegram plugin owns pairing and polling; the router delivers its accepted messages to the local model. */
@@ -468,21 +562,7 @@ export function startLocalTelegramInbox(): () => void {
   const timer = setInterval(() => {
     if (busy) return
     busy = true
-    void replayMissedInbound({
-      enabled: () => true,
-      listAgents: () => [MAIN_AGENT_ID, ...listAgentNames()],
-      acceptsAgent: name => name === MAIN_AGENT_ID
-        ? CHANNEL_PROVIDER === 'telegram' && mainLocalModel() !== null
-        : usesStrataInbox(name),
-      isTelegramAgent: () => true,
-      isRunning: name => name === MAIN_AGENT_ID
-        ? sessionExistsOnHost(null, MAIN_CHANNELS_SESSION)
-        : isAgentRunning(name),
-      stateDirFor: name => channelStateDir('telegram', name === MAIN_AGENT_ID ? undefined : agentDir(name)),
-      stateFilesTrusted: (name, stateDir) => stateFilesTrustedIn(
-        name === MAIN_AGENT_ID ? dirname(stateDir) : agentDir(name), stateDir, process.getuid?.() ?? null,
-      ),
-    }, true).catch(err => logger.warn({ err }, 'telegram-inbox: local handoff failed'))
+    void deliverRunningLocalTelegramInbox().catch(err => logger.warn({ err }, 'telegram-inbox: local handoff failed'))
       .finally(() => { busy = false })
   }, LOCAL_INBOX_INTERVAL_MS)
   return () => clearInterval(timer)
@@ -494,7 +574,16 @@ let running = false
  * Starts the ticks; the returned function stops them (the first one too, if it
  * has not run yet). `run` is a test seam.
  */
-export function startTelegramInboundReplay(run: () => Promise<unknown> = () => replayMissedInbound()): () => void {
+async function replayNativeTelegramSessions(): Promise<ReplayOutcome[]> {
+  if (!isSettingOn('TELEGRAM_INBOUND_REPLAY_ENABLED')) return []
+  const local = await runningLocalTelegramInboxSessions()
+  if (!local) return []
+  return replayMissedInbound({
+    acceptsAgent: name => name !== MAIN_AGENT_ID && !local.has(agentSessionName(name)),
+  })
+}
+
+export function startTelegramInboundReplay(run: () => Promise<unknown> = replayNativeTelegramSessions): () => void {
   const tick = (): void => {
     // A slow tick (big transcripts) must not overlap the next one.
     if (running) return

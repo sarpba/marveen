@@ -3,8 +3,9 @@
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { resolveWorkerModel, makeWorkerCtx, type WorkerModelInputs } from '../web/agent-worker.js'
-import { SETTINGS_REGISTRY, AGENT_MODEL_CHOICES } from '../config-registry.js'
+import { resolveWorkerLocalModel, resolveWorkerModel, makeWorkerCtx, type WorkerModelInputs } from '../web/agent-worker.js'
+import { SETTINGS_REGISTRY, AGENT_MODEL_CHOICES, validateSettingValue } from '../config-registry.js'
+import { mayaEnabled, mayaModel, mayaModelChoice, strataModel, strataModelChoice } from '../../scripts/lib/maya.mjs'
 
 const OLD_CLI = '2.1.110'
 function inputs(over: Partial<WorkerModelInputs> = {}): WorkerModelInputs {
@@ -38,18 +39,30 @@ describe('MARVEEN_WORKER_MODEL_FAST (WORKERMODELFAST1109)', () => {
     expect(makeWorkerCtx('s', '/tmp/h').modelOverride).toBeNull()
   })
 
-  it('the dashboard setting offers "" plus exactly the DEFAULT_AGENT_MODEL choices', () => {
+  it('the settings API accepts the same supported choices as the picker', () => {
     const fast = SETTINGS_REGISTRY.find((d) => d.key === 'MARVEEN_WORKER_MODEL_FAST')!
     const def = SETTINGS_REGISTRY.find((d) => d.key === 'DEFAULT_AGENT_MODEL')!
     expect(fast.default).toBe('')
-    expect(fast.valueSet).toEqual(['', ...AGENT_MODEL_CHOICES])
+    expect(fast.valueSet).toEqual(['', mayaModelChoice, strataModelChoice, ...(mayaEnabled ? [] : AGENT_MODEL_CHOICES)])
     expect(def.valueSet).toEqual([...AGENT_MODEL_CHOICES])
+    expect(validateSettingValue(fast, 'claude-haiku-4-5').ok).toBe(!mayaEnabled)
+    expect(validateSettingValue(fast, strataModelChoice).ok).toBe(true)
+    expect(fast.ownerGated).toBe(true)
+  })
+
+  it('keeps an obsolete Claude override on Maya and routes an explicit Strata choice locally', () => {
+    expect(resolveWorkerLocalModel('claude-haiku-4-5', true)).toMatchObject({ provider: 'maya', model: mayaModel, ignored: true })
+    for (const maya of [true, false]) {
+      expect(resolveWorkerLocalModel(strataModelChoice, maya)).toMatchObject({ provider: 'strata', model: strataModel, ignored: false })
+    }
+    expect(resolveWorkerLocalModel('claude-haiku-4-5', false)).toBeNull()
   })
 
   it('only the FAST session gets the override; its own model drops the custom provider env', () => {
     const src = readFileSync(join(__dirname, '..', 'web', 'agent-worker.ts'), 'utf-8')
     expect(src).toMatch(/const ctxFast = makeWorkerCtx\([\s\S]*?WORKER_MODEL_FAST_OVERRIDE,\s*\)/)
     expect(src).not.toMatch(/const ctxSlow = makeWorkerCtx\([^)]*WORKER_MODEL_FAST_OVERRIDE/)
-    expect(src).toMatch(/if \(ctx\.modelOverride\) \{ customEnvPrefix = ''; customProviderModel = null \}/)
+    expect(src).toContain('ctx.modelOverride ?? WORKER_MODEL_OVERRIDE')
+    expect(src).toMatch(/if \(!override\) \{\s*try \{\s*const cpEnv = buildCustomProviderLaunchEnv/)
   })
 })

@@ -78,11 +78,16 @@ INSTALL_STEP="init"
 #   - MARVEEN_RAW_BASE is refused, MARVEEN_REF must be a plain ref name.
 # The safe way to run it is printed by admin_prereq_cmd: download from the fixed URL into a fresh
 # root-owned temp dir and run from there.
-MARVEEN_OFFICIAL_RAW="https://raw.githubusercontent.com/Szotasz/marveen"
+MARVEEN_REPO="https://github.com/sarpba/marveen.git"
+MARVEEN_OFFICIAL_RAW="https://raw.githubusercontent.com/sarpba/marveen"
+MARVEEN_REF="${MARVEEN_REF:-develop}"
+case "$MARVEEN_REF" in
+  *[!A-Za-z0-9._/-]*|-*|*..*) echo "Hiba / Error: invalid MARVEEN_REF." >&2; exit 1 ;;
+esac
 admin_prereq_cmd() { # $1 = the user Marveen will run as
   # MARVEEN_REF goes along: the fetched script then takes install-lang.sh and the gate from the SAME ref
   # (measured live: without it the script came from the branch and its texts from main, raw keys).
-  echo "sudo bash -c 'd=\$(mktemp -d) && curl -fsSL ${MARVEEN_OFFICIAL_RAW}/${MARVEEN_REF:-main}/install-linux.sh -o \"\$d/install-linux.sh\" && MARVEEN_REF=${MARVEEN_REF:-main} bash \"\$d/install-linux.sh\" --admin-prereq --user ${1}'"
+  echo "sudo bash -c 'd=\$(mktemp -d) && curl -fsSL ${MARVEEN_OFFICIAL_RAW}/${MARVEEN_REF}/install-linux.sh -o \"\$d/install-linux.sh\" && MARVEEN_REF=${MARVEEN_REF} bash \"\$d/install-linux.sh\" --admin-prereq --user ${1}'"
 }
 root_only_path() { # $1 = file; 0 = root-owned, not g/o-writable, and every parent dir likewise (or sticky)
   local p="$1" m
@@ -109,9 +114,6 @@ if [ "$__ADMIN_MODE" = 1 ] && [ "$(id -u)" -eq 0 ]; then
     echo "Hiba / Error: --admin-prereq does not accept MARVEEN_RAW_BASE (it runs as root; only the official source)." >&2
     exit 1
   fi
-  case "${MARVEEN_REF:-main}" in
-    *[!A-Za-z0-9._/-]*|-*|*..*) echo "Hiba / Error: --admin-prereq: invalid MARVEEN_REF." >&2; exit 1 ;;
-  esac
   __who="${SUDO_USER:-<user>}"
   if ! root_only_path "$__self"; then
     echo "Hiba: az --admin-prereq rootként fut, de ezt a fájlt ($__self) egy nem-root felhasználó is módosíthatja. Innen nem futunk; futtasd a hivatalos forrásból:" >&2
@@ -128,17 +130,16 @@ fi
 
 # shellcheck source=install-lang.sh
 # MARVEENLANG1763: the README's one-liner (curl ... install-linux.sh -o install.sh &&
-# bash install.sh) and the Windows/WSL wrapper (/tmp/marveen-install.sh) run this
-# script ON ITS OWN, before the repo is cloned, so install-lang.sh is not next to it.
+# bash install.sh) and the Windows/WSL wrapper run this
+# script on its own before the repo is cloned, so install-lang.sh is not next to it.
 # Next to it (a checkout, the Bridge) -> sourced from there, exactly as before.
 # Missing -> fetched from the same ref the repo is cloned from below (MARVEEN_REF,
-# default main), checked (non-empty, defines _t), sourced from a mktemp file.
+# default develop), checked (non-empty, defines _t), sourced from a mktemp file.
 # Unreachable -> a plain bilingual stop with the manual way, before any install step.
-MARVEEN_REF="${MARVEEN_REF:-main}"
 if [ -f "$(dirname "$0")/install-lang.sh" ]; then
   source "$(dirname "$0")/install-lang.sh"
 else
-  _lang_url="${MARVEEN_RAW_BASE:-https://raw.githubusercontent.com/Szotasz/marveen}/${MARVEEN_REF}/install-lang.sh"
+  _lang_url="${MARVEEN_RAW_BASE:-$MARVEEN_OFFICIAL_RAW}/${MARVEEN_REF}/install-lang.sh"
   _lang_tmp="$(mktemp "${TMPDIR:-/tmp}/marveen-install-lang.XXXXXX")"
   _lang_ok=0
   if command -v curl >/dev/null 2>&1; then
@@ -153,7 +154,7 @@ else
     rm -f "$_lang_tmp"
     echo "Hiba: a telepito nyelvi fajlja (install-lang.sh) nem toltheto le: $_lang_url" >&2
     echo "Error: the installer's language file (install-lang.sh) could not be downloaded: $_lang_url" >&2
-    echo "  Kezzel / manually: git clone --branch ${MARVEEN_REF} https://github.com/Szotasz/marveen.git ~/marveen && bash ~/marveen/install-linux.sh" >&2
+    echo "  Kezzel / manually: git clone --branch ${MARVEEN_REF} $MARVEEN_REPO ~/marveen && bash ~/marveen/install-linux.sh" >&2
     exit 1
   fi
   unset _lang_url _lang_tmp _lang_ok
@@ -181,7 +182,7 @@ offer_claude_fallback() {
   fi
   echo ""
   echo -e "${ORANGE}Claude Code elerheto a gepen.${NC}"
-  local prompt="Marveen installer failed at step \"${step}\". Error: ${err_msg}. Script: install-linux.sh${line_info}. Repo: https://github.com/Szotasz/marveen. OS: $(lsb_release -ds 2>/dev/null || cat /etc/os-release 2>/dev/null | head -1 || echo Linux). Node: $(node -v 2>/dev/null || echo missing). Dir: ${INSTALL_DIR}. Your task: diagnose this Marveen installer failure. The install scripts are install.sh (macOS) and install-linux.sh. Read the relevant section, check for missing dependencies or permission issues, and suggest concrete shell commands to fix."
+  local prompt="Marveen installer failed at step \"${step}\". Error: ${err_msg}. Script: install-linux.sh${line_info}. Repo: ${MARVEEN_REPO}. OS: $(lsb_release -ds 2>/dev/null || cat /etc/os-release 2>/dev/null | head -1 || echo Linux). Node: $(node -v 2>/dev/null || echo missing). Dir: ${INSTALL_DIR}. Your task: diagnose this Marveen installer failure. The install scripts are install.sh (macOS) and install-linux.sh. Read the relevant section, check for missing dependencies or permission issues, and suggest concrete shell commands to fix."
   if [ -t 0 ]; then
     ni_answer OPEN_CLAUDE fixed "" n ||
     read -rp "$(_t prompt_open_claude)" OPEN_CLAUDE
@@ -344,7 +345,7 @@ while [[ $# -gt 0 ]]; do
       echo "Usage: $0 [--port <N>] [--admin-prereq [--user <name>]] [--non-interactive]"
       echo "  --port <N>       Dashboard port (default: 3420). Also settable via WEB_PORT env var."
       echo "  --admin-prereq   Run as root (sudo) by an administrator: installs ONLY the machine-level"
-      echo "                   prerequisites (packages, Node.js >= 20, the managed-settings channel gate)"
+      echo "                   prerequisites (packages, Node.js >= 22, the managed-settings channel gate)"
       echo "                   so a user without sudo can then run this installer. No clone, no dashboard,"
       echo "                   no services. Safe to run again."
       echo "  --user <name>    With --admin-prereq: the user Marveen will run as. Its user services"
@@ -454,7 +455,7 @@ case "$INSTALL_DIR" in
     echo -e "  A /mnt/ alatti mappakon a git es az npm jogosultsag-muveletei nem mukodnek (WSL/drvfs) -- a telepites itt elhalna."
     echo -e "  ${DIM}Kiut: klonozd a Linux home-ba, es onnan futtasd (masold az alabbi sorokat):${NC}"
     echo "    cd ~"
-    echo "    git clone --branch main https://github.com/Szotasz/marveen.git"
+    echo "    git clone --branch $MARVEEN_REF $MARVEEN_REPO"
     echo "    cd marveen && ./install.sh"
     exit 1
     ;;
@@ -682,8 +683,8 @@ if ! command -v make &>/dev/null || ! command -v cc &>/dev/null; then
   fi
 fi
 
-# Node.js v20+ ellenorzes
-# LINUXINSTPREREQ1104: the >= 20 rule is checked BEFORE and AFTER the package step,
+# Node.js v22+ ellenorzes
+# LINUXINSTPREREQ1104: the >= 22 rule is checked BEFORE and AFTER the package step,
 # through one function. Before this, it was checked only before: when nodesource
 # failed, the distro nodejs went in (Ubuntu 24.04: 18.19, measured on the probe
 # VPS) and only `command -v node` ran afterwards, so the install went on with a
@@ -704,7 +705,7 @@ apt_nodejs_candidate_major() {
 NODE_FIX_APT='curl -fsSL https://deb.nodesource.com/setup_22.x | sudo bash - && sudo apt-get install -y nodejs'
 NODE_OK=false
 NODE_VER=$(node_major)
-[ "$NODE_VER" -ge 20 ] && NODE_OK=true
+[ "$NODE_VER" -ge 22 ] && NODE_OK=true
 $NODE_OK || MISSING_PKGS="$MISSING_PKGS nodejs"
 
 # LINUXINSTPREREQ1104: the non-admin pre-check. A user who is not root, cannot sudo without a
@@ -742,7 +743,7 @@ if [ "$ADMIN_PREREQ" != 1 ] && [ "$(id -u)" -ne 0 ] && ! admin_group_member && !
     echo -e "${RED}$(_t linux.nonadmin_head)${NC}"
     [ -n "$MISSING_PKGS" ] && echo -e "  - $(_t linux.nonadmin_pkgs)${MISSING_PKGS}"
     if [ "$NODE_VER" -eq 0 ]; then echo -e "  - $(_t linux.nonadmin_node_missing)"
-    elif [ "$NODE_VER" -lt 20 ]; then echo -e "  - $(_t linux.nonadmin_node) ${NODE_VER}"; fi
+    elif [ "$NODE_VER" -lt 22 ]; then echo -e "  - $(_t linux.nonadmin_node) ${NODE_VER}"; fi
     [ "$LINGER_STATE" = no ] && echo -e "  - $(_t linux.nonadmin_linger)"
     echo -e "  - $(_t "linux.nonadmin_gate_${GATE_STATE}")"
     echo -e "  $(_t linux.nonadmin_cmd_lead)"
@@ -794,7 +795,7 @@ if [ -n "$MISSING_PKGS" ]; then
         # LINUXINSTPREREQ1104: only a candidate that meets the rule goes in. An
         # older one would only leave an unsupported Node on the machine.
         NODE_CAND=$(apt_nodejs_candidate_major)
-        if [ "$NODE_CAND" -ge 20 ]; then
+        if [ "$NODE_CAND" -ge 22 ]; then
           warn "nodesource repo hozzaadasa sikertelen -- a disztro sajat nodejs (v${NODE_CAND}) + npm csomagjat telepitem."
           MISSING_PKGS="$MISSING_PKGS npm"
         else
@@ -809,7 +810,7 @@ if [ -n "$MISSING_PKGS" ]; then
     # shellcheck disable=SC2086
     apt_run install -y $MISSING_PKGS -qq
   else
-    # dnf/yum (Fedora/Nobara/RHEL). A disztro nodejs csomagja v20+ az aktualis
+    # dnf/yum (Fedora/Nobara/RHEL). A disztro nodejs csomagja v22+ az aktualis
     # kiadasokon, es az npm-et is tartalmazza -- nincs szukseg kulso repora.
     # Csomagnevek megegyeznek a Debian-belivel (ffmpeg/git/tmux/lsof/curl/
     # python3/pipx/unzip/zstd/nodejs). Az ffmpeg-hez Fedoran az RPM Fusion repo
@@ -834,7 +835,7 @@ command -v npm &>/dev/null || fail "npm nem talalhato a nodejs csomag utan sem. 
 # LINUXINSTPREREQ1104: the rule again, after the package step, on every path
 # (apt and dnf/yum, a node that was there before or one that just went in).
 NODE_VER=$(node_major)
-if [ "$NODE_VER" -lt 20 ]; then
+if [ "$NODE_VER" -lt 22 ]; then
   if [ "$PKG_MANAGER" = "apt" ]; then
     fail "$(_t linux.node_too_old) ${NODE_VER}.
     $(_t linux.node_fix_lead)
@@ -917,15 +918,21 @@ if [ ! -f "$INSTALL_DIR/package.json" ]; then
   warn "A telepito a repon kivulrol fut (nincs package.json itt: $INSTALL_DIR)."
   TARGET_DIR="$HOME/marveen"
   if [ -f "$TARGET_DIR/package.json" ]; then
-    ok "Meglevo checkout: $TARGET_DIR -- frissites..."
-    git -C "$TARGET_DIR" pull --ff-only 2>/dev/null || warn "git pull kihagyva (helyi valtozasok lehetnek)."
+    case "$(git -C "$TARGET_DIR" remote get-url origin 2>/dev/null || true)" in
+      "$MARVEEN_REPO"|${MARVEEN_REPO%.git}|git@github.com:sarpba/marveen.git|ssh://git@github.com/sarpba/marveen.git) ;;
+      *) fail "$TARGET_DIR forrása eltér. A szükséges tároló: $MARVEEN_REPO ($MARVEEN_REF)." ;;
+    esac
+    if [ "$(git -C "$TARGET_DIR" branch --show-current)" = "$MARVEEN_REF" ]; then
+      ok "Meglevo checkout: $TARGET_DIR -- frissites..."
+      git -C "$TARGET_DIR" pull --ff-only origin "$MARVEEN_REF" 2>/dev/null || warn "git pull kihagyva (helyi valtozasok lehetnek)."
+    elif ! git -C "$TARGET_DIR" tag --points-at HEAD | grep -Fxq -- "$MARVEEN_REF"; then
+      fail "$TARGET_DIR ága vagy címkéje eltér. A szükséges változat: $MARVEEN_REF."
+    fi
   else
     echo -e "  Repo klonozasa -> ${TARGET_DIR} ..."
-    # A repo default branch-e a develop, de a publikus telepito main-rol fut
-    # (a Windows/WSL wrapper is main-rol fetcheli a scriptet) -> pineljuk a main-t.
-    # MARVEENLANG1763: the same ref the language file came from (default main).
-    git clone --depth 1 --branch "$MARVEEN_REF" https://github.com/Szotasz/marveen.git "$TARGET_DIR" \
-      || fail "git clone sikertelen: https://github.com/Szotasz/marveen.git (${MARVEEN_REF} branch)"
+    # Clone the same source and ref that supplied the language file.
+    git clone --depth 1 --branch "$MARVEEN_REF" "$MARVEEN_REPO" "$TARGET_DIR" \
+      || fail "git clone sikertelen: $MARVEEN_REPO (${MARVEEN_REF} branch)"
     ok "Repo klonozva: $TARGET_DIR"
   fi
   echo -e "  Telepito ujrainditasa a checkoutbol..."

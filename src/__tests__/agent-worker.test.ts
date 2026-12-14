@@ -177,9 +177,7 @@ describe('worker custom-provider inheritance (subscription-less fleet support)',
   it('buildCustomProviderLaunchEnv is only called when no MARVEEN_WORKER_MODEL override is set', () => {
     const __dirname = dirname(fileURLToPath(import.meta.url))
     const src = readFileSync(join(__dirname, '../web/agent-worker.ts'), 'utf-8')
-    // The call must be guarded by a WORKER_MODEL_OVERRIDE falsy check so an
-    // explicit override skips the custom-provider lookup entirely.
-    expect(src).toMatch(/if\s*\(\s*!WORKER_MODEL_OVERRIDE\s*\)[\s\S]{1,500}buildCustomProviderLaunchEnv/)
+    expect(src).toMatch(/if\s*\(\s*!override\s*\)[\s\S]{1,500}buildCustomProviderLaunchEnv/)
   })
 
   it('launch string concatenates customEnvPrefix between config-dir export and cd', () => {
@@ -189,7 +187,7 @@ describe('worker custom-provider inheritance (subscription-less fleet support)',
     expect(src).toContain('customEnvPrefix')
     // Both the CLAUDE_CONFIG_DIR export and the cd must appear alongside it in
     // the same launch-building block.
-    const launchBlock = src.slice(src.indexOf('const launch ='), src.indexOf('const launch =') + 600)
+    const launchBlock = src.slice(src.indexOf('const launch ='), src.indexOf('execFileSync(TMUX, [\'new-session\''))
     expect(launchBlock).toContain('CLAUDE_CONFIG_DIR')
     expect(launchBlock).toContain('customEnvPrefix')
     expect(launchBlock).toContain('ctx.home')

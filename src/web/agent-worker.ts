@@ -1,4 +1,5 @@
-import { mayaEnabled, mayaModel, mayaShellEnv } from '../../scripts/lib/maya.mjs'
+import { isKnownMayaModel, mayaBaseUrl, mayaEnabled, mayaModel, mayaModelChoice, mayaShellEnv,
+  strataBaseUrl, strataModel, strataModelChoice, strataShellEnv } from '../../scripts/lib/maya.mjs'
 import { tmuxStderr } from './tmux-stderr.js'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, rmSync, readFileSync, writeFileSync, readdirSync, lstatSync, symlinkSync, realpathSync } from 'node:fs'
@@ -11,7 +12,7 @@ import { logger } from '../logger.js'
 import { launchableInstallDefaultSync, launchableDistributionDefaultSync } from './default-model-guard.js'
 import { measureClaudeCliVersionSync } from './claude-cli-version.js'
 import { CLAUDE_MODEL_MIN_CLI, baseModelId, isModelUnsupportedByCli } from '../claude-cli-support.js'
-import { MAIN_AGENT_ID, PROJECT_ROOT, DEFAULT_AGENT_MODEL, DEFAULT_AGENT_MODEL_IS_DISTRIBUTION, WORKER_AUTOUPDATE, WORKER_MODEL_FAST } from '../config.js'
+import { cfg, MAIN_AGENT_ID, PROJECT_ROOT, DEFAULT_AGENT_MODEL, DEFAULT_AGENT_MODEL_IS_DISTRIBUTION, WORKER_AUTOUPDATE, WORKER_MODEL_FAST } from '../config.js'
 import {
   capturePane,
   isSessionReadyForPrompt,
@@ -30,6 +31,8 @@ import { ROOT_SANDBOX_ENV } from './root-sandbox-env.js'
 import { shouldRunBackgroundServices, ALLOW_SECOND_INSTANCE_SERVICES_KEY } from './hook-registration-guard.js'
 import { exactTmuxTarget } from '../tmux-target.js'
 import { injectDbWriteGate, injectEmailSendGate, pythonHookCommand, isUnsafeHookCommand, EMAIL_GATE_MATCHER, failClosedGateRun } from './agent-scaffold.js'
+import { readAgentCustomProvider, readAgentModel } from './agent-config.js'
+import { loadCustomProvider } from './custom-providers.js'
 
 // =============================================================================
 // Interactive-tmux agent worker (jun.15 subscription migration).
@@ -55,13 +58,9 @@ import { injectDbWriteGate, injectEmailSendGate, pythonHookCommand, isUnsafeHook
 
 const TMUX = resolveFromPath('tmux')
 
-// MARVEEN_WORKER_MODEL is an escape hatch (systemd `Environment=`); when set it
-// wins over everything else. Without it the worker inherits the main agent's
-// custom provider (model + endpoint env) if one is configured, so a
-// Claude-subscription-less fleet (e.g. custom LiteLLM endpoint) gets working
-// background workers without any extra config. Falls back to DEFAULT_AGENT_MODEL
-// when neither override nor custom provider is in play.
-const WORKER_MODEL_OVERRIDE = process.env.MARVEEN_WORKER_MODEL ?? null
+// The process environment takes precedence over .env for the shared worker
+// override. A worker without an override can inherit the main custom provider.
+const WORKER_MODEL_OVERRIDE = process.env.MARVEEN_WORKER_MODEL?.trim() || cfg('MARVEEN_WORKER_MODEL')?.trim() || null
 
 
 // WORKERMODEL1773 (#1773): the worker's --model, resolved in one pure place
@@ -92,8 +91,6 @@ export interface WorkerModelDecision {
   unlaunchable: { requested: string; minCli: string; installedCli: string; fallback: string | null } | null
 }
 export interface WorkerModelInputs {
-  /** Local replacement for the normal Claude backend, after custom-provider resolution. */
-  mayaModel?: string
   /** MARVEEN_WORKER_MODEL, or null. */
   override: string | null
   /** Source label for `override` (the fast session's own model reports its own key). */
@@ -129,23 +126,28 @@ export function resolveWorkerModel(i: WorkerModelInputs): WorkerModelDecision {
     const fallback = isModelUnsupportedByCli(candidate, installed) ? null : candidate
     return { model: fallback ?? model, source, unlaunchable: { requested: model, minCli: req.minCli, installedCli: installed, fallback } }
   }
-  if (i.mayaModel) return { model: i.mayaModel, source: 'maya', unlaunchable: null }
   if (i.override) return explicit(i.override, i.overrideSource ?? 'env:MARVEEN_WORKER_MODEL')
   if (i.customProviderModel) return { model: i.customProviderModel, source: 'custom-provider', unlaunchable: null }
   if (!i.defaultIsDistribution) return explicit(i.configuredDefault, 'env:DEFAULT_AGENT_MODEL')
   return { model: i.launchableDefault(), source: 'default', unlaunchable: null }
 }
 
+export function resolveWorkerLocalModel(override: string | null, maya: boolean) {
+  if (override === strataModelChoice) {
+    return { provider: 'strata' as const, model: strataModel, baseUrl: strataBaseUrl, env: strataShellEnv, ignored: false }
+  }
+  const explicitMaya = override === mayaModelChoice || (override !== null && isKnownMayaModel(override))
+  if (maya || explicitMaya) {
+    return { provider: 'maya' as const, model: mayaModel, baseUrl: mayaBaseUrl, env: mayaShellEnv, ignored: !!override && !explicitMaya }
+  }
+  return null
+}
+
 // WORKERMODELFAST1109: the fast session's own model. Order: the process env (a
 // systemd `Environment=`), then the config value (.env / dashboard settings). With
-// neither, null: the fast session walks the same chain as the slow one
-// (resolveWorkerModel), so an install that does not set it behaves exactly as before.
-// The config step is deliberate: as noted above, a MARVEEN_WORKER_MODEL line in .env
-// is silently ignored, and that trap is not worth building a second time. The value
-// becomes resolveWorkerModel's override, so the CLI launchability guard
-// (WORKERMODEL1773) runs on the fast model too.
+// neither, null: the fast session inherits the slow worker's configuration.
 const WORKER_MODEL_FAST_OVERRIDE: string | null =
-  process.env.MARVEEN_WORKER_MODEL_FAST || WORKER_MODEL_FAST || null
+  process.env.MARVEEN_WORKER_MODEL_FAST?.trim() || WORKER_MODEL_FAST.trim() || null
 
 // How long to wait for a freshly launched worker to reach an idle prompt.
 const WORKER_BOOT_TIMEOUT_MS = 90_000
@@ -582,7 +584,7 @@ export function withWorkerGates(settings: WorkerSettings): WorkerSettings {
  * No CLAUDE.md is written here: the cwd is outside PROJECT_ROOT, so the worker
  * boots with a neutral context.
  */
-export function ensureWorkerCwd(ctx: WorkerCtx = ctxSlow): void {
+export function ensureWorkerCwd(ctx: WorkerCtx = ctxSlow, localBackend = mayaEnabled): void {
   if (!existsSync(ctx.home)) mkdirSync(ctx.home, { recursive: true })
   if (!existsSync(ctx.scratchDir)) mkdirSync(ctx.scratchDir, { recursive: true })
 
@@ -600,7 +602,7 @@ export function ensureWorkerCwd(ctx: WorkerCtx = ctxSlow): void {
     // cross-process refresh race the fleet token exists to avoid (the Linux
     // #537 failure family; 2026-07-15 bootcamp). Without a fleet token the
     // symlink stays -- it is then the worker's only auth source.
-    const skipSharedCreds = mayaEnabled || hasFleetOauthToken()
+    const skipSharedCreds = localBackend || hasFleetOauthToken()
     if (skipSharedCreds) {
       const credsLink = join(ctx.configDir, '.credentials.json')
       if (lstatSyncSafe(credsLink)?.isSymbolicLink()) rmSync(credsLink, { force: true })
@@ -651,7 +653,7 @@ export function ensureWorkerCwd(ctx: WorkerCtx = ctxSlow): void {
   // Subscription auth: materialise the host login JSON as .credentials.json AND
   // clear the stale path-hashed Keychain entry that would shadow it (see the
   // macOS auth-precedence note at the top of this file).
-  if (!mayaEnabled) seedWorkerCredentials(ctx)
+  if (!localBackend) seedWorkerCredentials(ctx)
 
   // Inherit project-scoped MCP servers under the worker's own cwd key, AND
   // pre-accept the first-run dialogs so the headless interactive session never
@@ -870,15 +872,48 @@ function sleepMs(ms: number): Promise<void> {
  * login via the isolated CLAUDE_CONFIG_DIR; no --channels, bypassPermissions so
  * the Write-to-scratch capture works. Idempotent.
  */
-function startWorkerSessionFor(ctx: WorkerCtx): void {
+const WORKER_MODEL_REVISION = 'MARVEEN_WORKER_MODEL_REVISION'
+
+function workerOverride(ctx: WorkerCtx): string | null {
+  return ctx.modelOverride ?? WORKER_MODEL_OVERRIDE
+}
+
+export function workerModelRevision(backend: string, model: string, baseUrl: string): string {
+  return createHash('sha256').update(JSON.stringify([backend, model, baseUrl])).digest('hex')
+}
+
+function workerHasRevision(ctx: WorkerCtx, revision: string): boolean {
+  try {
+    const value = execFileSync(TMUX, ['show-environment', '-t', exactTmuxTarget(ctx.session), WORKER_MODEL_REVISION], {
+      encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    return value.trim() === `${WORKER_MODEL_REVISION}=${revision}`
+  } catch { return false }
+}
+
+function startWorkerSessionFor(ctx: WorkerCtx): boolean {
   // Gate BEFORE any side effect: in WEB_ONLY staging neither the tmux session
   // nor the ensureWorkerCwd config-dir writes may happen (WORKERHOME1).
   if (!workerStartAllowed()) {
     logger.warn({ session: ctx.session }, 'agent-worker: WEB_ONLY or second instance -- refusing to start a worker session or write its config dir')
-    return
+    return false
   }
-  if (workerSessionExists(ctx)) return
-  ensureWorkerCwd(ctx)
+  const override = workerOverride(ctx)
+  const selectedLocal = resolveWorkerLocalModel(override, mayaEnabled)
+  const inheritedProviderId = override ? null : readAgentCustomProvider(MAIN_AGENT_ID)
+  const inheritedProvider = inheritedProviderId ? loadCustomProvider(inheritedProviderId) : null
+  const modelRevision = inheritedProvider
+    ? workerModelRevision(inheritedProvider.id, readAgentModel(MAIN_AGENT_ID), inheritedProvider.baseUrl)
+    : selectedLocal
+      ? workerModelRevision(selectedLocal.provider, selectedLocal.model, selectedLocal.baseUrl)
+      : workerModelRevision('anthropic', override ?? DEFAULT_AGENT_MODEL, '')
+  if (workerSessionExists(ctx)) {
+    if (workerHasRevision(ctx, modelRevision)) return true
+    const pane = capturePane(ctx.session)
+    if (!pane || detectPaneState(pane) !== 'idle') return false
+    execFileSync(TMUX, ['kill-session', '-t', exactTmuxTarget(ctx.session)], { timeout: 5000 })
+  }
+  ensureWorkerCwd(ctx, selectedLocal !== null)
   // Detached session; launch claude via a login shell so PATH + the config-dir
   // env are set. The model suffix ([1m]) is single-quoted so it is not globbed.
   // Fleet setup-token (when present) via $(cat) at launch so the secret never
@@ -902,10 +937,10 @@ function startWorkerSessionFor(ctx: WorkerCtx): void {
   // failed 4x after a cold start). Mirror the agent-process.ts launcher,
   // which already disables the suggestion for the same scrape-misread reason.
   // Resolve model and optional custom-provider env prefix.
-  // Priority: MARVEEN_WORKER_MODEL override > main-agent custom provider > default.
+  // An explicit choice takes priority over an inherited custom provider.
   let customEnvPrefix = ''
   let customProviderModel: string | null = null
-  if (!WORKER_MODEL_OVERRIDE) {
+  if (!override) {
     try {
       const cpEnv = buildCustomProviderLaunchEnv(MAIN_AGENT_ID)
       if (cpEnv) {
@@ -919,19 +954,19 @@ function startWorkerSessionFor(ctx: WorkerCtx): void {
       logger.warn({ err }, 'agent-worker: could not resolve main-agent custom provider; falling back to default model')
     }
   }
-  // WORKERMODELFAST1109: the fast session may carry its own model (MARVEEN_WORKER_MODEL_FAST).
-  // It is an explicit Claude model like MARVEEN_WORKER_MODEL, so the main agent's
-  // custom provider (model AND endpoint env) must not ride along with it.
-  const override = ctx.modelOverride ?? WORKER_MODEL_OVERRIDE
-  if (ctx.modelOverride) { customEnvPrefix = ''; customProviderModel = null }
-  // DEFAULTCLIGUARD927 keeps guarding the shipped default inside; WORKERMODEL1773
-  // flags an explicit value the measured CLI cannot run.
-  const usesMaya = mayaEnabled && !customEnvPrefix
-  if (usesMaya) customEnvPrefix = mayaShellEnv + ' && '
-  const decision = resolveWorkerModel({
-    mayaModel: usesMaya ? mayaModel : undefined,
+  const local = customEnvPrefix ? null : selectedLocal
+  const overrideSource = ctx.modelOverride ? 'env:MARVEEN_WORKER_MODEL_FAST' : 'env:MARVEEN_WORKER_MODEL'
+  if (local?.ignored) {
+    logger.warn({ session: ctx.session, setting: overrideSource, model: local.model },
+      'agent-worker: the configured worker model is unavailable in Maya mode. Select Maya or Strata.')
+  }
+  const decision: WorkerModelDecision = local ? {
+    model: local.model,
+    source: override && !local.ignored ? overrideSource : 'maya',
+    unlaunchable: null,
+  } : resolveWorkerModel({
     override,
-    overrideSource: ctx.modelOverride ? 'env:MARVEEN_WORKER_MODEL_FAST' : 'env:MARVEEN_WORKER_MODEL',
+    overrideSource,
     customProviderModel,
     configuredDefault: DEFAULT_AGENT_MODEL,
     defaultIsDistribution: DEFAULT_AGENT_MODEL_IS_DISTRIBUTION,
@@ -960,7 +995,7 @@ function startWorkerSessionFor(ctx: WorkerCtx): void {
     logger.warn({ session: ctx.session }, 'WORKERAUTOUPDATE1011: WORKER_AUTOUPDATE is on but claude is not a native install; the slow worker stays pinned')
   }
   const launch =
-    (!mayaEnabled && hasFleetOauthToken() ? `export CLAUDE_CODE_OAUTH_TOKEN="$(cat ${shArg(FLEET_OAUTH_TOKEN_PATH)})"; ` : '') +
+    (!local && hasFleetOauthToken() ? `export CLAUDE_CODE_OAUTH_TOKEN="$(cat ${shArg(FLEET_OAUTH_TOKEN_PATH)})"; ` : '') +
     `export CLAUDE_CONFIG_DIR=${shArg(ctx.configDir)}; ` +
     autoUpdaterEnv +
     `export CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false; ` +
@@ -968,12 +1003,13 @@ function startWorkerSessionFor(ctx: WorkerCtx): void {
     `export CLAUDE_CODE_DISABLE_AGENT_VIEW=1; ` +
     // ROOTRESPAWN1001: IS_SANDBOX=1 on a root host (see root-sandbox-env.ts).
     `${ROOT_SANDBOX_ENV}; ` +
-    customEnvPrefix +
+    (local ? local.env + ' && ' : customEnvPrefix) +
     `cd ${shArg(ctx.home)} && ` +
-    `${shArg(claudeLaunchBin)} --dangerously-skip-permissions --model ${shArg(workerModel)} ` +
+    `${shArg(claudeLaunchBin)} --dangerously-skip-permissions ${local ? '' : `--model ${shArg(workerModel)} `}` +
     // WORKERMCPSEND1104 part 2: only the servers in the worker's own MCP config, nothing from any other source.
     `--strict-mcp-config --mcp-config ${shArg(workerMcpConfigPath(ctx))}`
-  execFileSync(TMUX, ['new-session', '-d', '-s', ctx.session, '-c', ctx.home, 'bash', '-lc', launch], { timeout: 8000 })
+  execFileSync(TMUX, ['new-session', '-d', '-s', ctx.session, '-e', `${WORKER_MODEL_REVISION}=${modelRevision}`,
+    '-c', ctx.home, 'bash', '-lc', launch], { timeout: 8000 })
   logger.info({ session: ctx.session, cwd: ctx.home }, 'agent-worker: launched interactive worker session')
   // APRO920 (c)(2): same rationale as startAgentProcess's model-resolved log --
   // which config-chain element supplied the --model value.
@@ -982,6 +1018,7 @@ function startWorkerSessionFor(ctx: WorkerCtx): void {
     'agent-worker: launch model resolved',
   )
   logWorkerClaudeVersion(ctx)
+  return true
 }
 
 /**
@@ -1124,29 +1161,31 @@ function alertWorkerStuck(ctx: WorkerCtx, paneTail: string): void {
   ).catch(() => { /* notifyChannel logs internally */ })
 }
 
-async function ensureWorkerReady(ctx: WorkerCtx): Promise<boolean> {
+async function ensureWorkerReady(ctx: WorkerCtx): Promise<'ready' | 'not-ready' | 'model-change-pending'> {
   // Fail fast in WEB_ONLY: without this the 90s readiness poll would spin on a
   // session that the gated start never created, then alertWorkerStuck would
   // notifyChannel the LIVE channel from a staging instance.
   if (!workerStartAllowed()) {
     logger.warn({ session: ctx.session }, 'agent-worker: WEB_ONLY or second instance -- worker disabled, failing the request fast')
-    return false
+    return 'not-ready'
   }
-  startWorkerSessionFor(ctx)
+  let configured = startWorkerSessionFor(ctx)
   const start = Date.now()
   const deadline = start + WORKER_BOOT_TIMEOUT_MS
   let healed = false
   while (Date.now() < deadline) {
-    if (await isSessionReadyForPrompt(ctx.session)) return true
-    if (!healed && Date.now() - start > WORKER_SELF_HEAL_GRACE_MS) {
+    if (!configured) configured = startWorkerSessionFor(ctx)
+    if (configured && await isSessionReadyForPrompt(ctx.session)) return 'ready'
+    if (configured && !healed && Date.now() - start > WORKER_SELF_HEAL_GRACE_MS) {
       healed = true
       try { selfHealWorkerOnce(ctx) } catch (err) { logger.warn({ err }, 'agent-worker: self-heal pass failed') }
     }
     await sleepMs(2000)
   }
+  if (!configured) return 'model-change-pending'
   const pane = capturePane(ctx.session)
   alertWorkerStuck(ctx, (pane ?? '').split('\n').slice(-12).join('\n'))
-  return false
+  return 'not-ready'
 }
 
 function restartWorkerSession(ctx: WorkerCtx): void {
@@ -1207,7 +1246,8 @@ type AttemptResult =
 
 async function runWorkerAttempt(ctx: WorkerCtx, message: string, timeoutMs: number): Promise<AttemptResult> {
   const ready = await ensureWorkerReady(ctx)
-  if (!ready) {
+  if (ready === 'model-change-pending') return { kind: 'fail', error: 'Worker model change pending until the session becomes idle' }
+  if (ready !== 'ready') {
     // A non-ready worker can be a dead auth (the session boots, prints the
     // login/401 chrome, never reaches an idle prompt) -- distinguish it.
     if (workerPaneHasAuthFailure(ctx)) return { kind: 'auth' }
@@ -1314,12 +1354,16 @@ export async function runViaWorker(
       // r.kind === 'auth'
       if (attempt === 0) {
         logger.warn({ session: ctx.session }, 'agent-worker: auth failure -> recovering (reseed creds + clear keychain + restart)')
-        if (!mayaEnabled) seedWorkerCredentials(ctx)
+        if (!resolveWorkerLocalModel(workerOverride(ctx), mayaEnabled)) seedWorkerCredentials(ctx)
         restartWorkerSession(ctx)
         continue
       }
-      logger.error({ session: ctx.session }, 'agent-worker: auth failure persists after recovery -> signalling SDK fallback (authFailed)')
-      return { text: null, error: 'worker auth failed (401/login) after recovery', authFailed: true }
+      const allowSdkFallback = !resolveWorkerLocalModel(workerOverride(ctx), mayaEnabled)
+      logger.error({ session: ctx.session, allowSdkFallback }, 'agent-worker: auth failure persists after recovery')
+      return {
+        text: null, error: 'worker auth failed (401/login) after recovery',
+        authFailed: allowSdkFallback,
+      }
     }
     return { text: null, error: 'worker auth failed', authFailed: true }
   })

@@ -21,7 +21,8 @@
 //   - an invite: the consumer issues it after the channel; its link is shown only on the owner's dashboard.
 // Version 1 requests stay accepted exactly as before; a version-2 field in a version-1 request is an unknown field.
 import { createHash } from 'node:crypto'
-import { resolveModelId } from './agent-config.js'
+import { DEFAULT_MODEL, resolveNewAgentModel } from './agent-config.js'
+import { localModelFor, mayaEnabled, mayaFixedModelPrefix, mayaModel, mayaModelChoice } from '../../scripts/lib/maya.mjs'
 import { sanitizeAgentName } from './sanitize.js'
 import { resolveProfileTemplate } from './profiles.js'
 import { getSecret } from './vault.js'
@@ -217,9 +218,14 @@ export async function canonicalAgentSpec(body: unknown, opts: { vaultReadable?: 
   const name = sanitizeAgentName(displayName)
   const description = (body.description as string)
   const rawModel = typeof body.model === 'string' ? body.model : ''
-  const model = resolveModelId(rawModel || await launchableInstallDefault('agent-create', { fresh: true }))
   const profile = (typeof body.profile === 'string' ? body.profile : 'default').trim() || 'default'
   const customProvider = typeof body.customProvider === 'string' && body.customProvider.trim() ? body.customProvider.trim() : null
+  const choice = resolveNewAgentModel(rawModel, !rawModel || rawModel === 'inherit'
+    ? await launchableInstallDefault('agent-create', { fresh: true })
+    : DEFAULT_MODEL, customProvider)
+  // An approved spec pins the exact model and provider for later execution.
+  const usesMaya = !customProvider && (choice === mayaModelChoice || (mayaEnabled && localModelFor(choice) === mayaModel))
+  const model = usesMaya ? mayaFixedModelPrefix + mayaModel : choice
   // the same refusals, in the same order, that the create itself answers (agent-create.ts)
   const refusal = await checkAgentCreatable(name, model, customProvider, { requireDescription: true, description })
   if (refusal) return bad(String((refusal.body as { error?: unknown }).error ?? 'refused'), refusal.status)

@@ -7,15 +7,16 @@
 // texts of the refusals, and the order and the arguments of the writes, are pinned through the route
 // by agent-create-characterization.test.ts.
 import { existsSync } from 'node:fs'
+import { mayaFixedModelPrefix, mayaModel, mayaModelChoice } from '../../scripts/lib/maya.mjs'
 import { join } from 'node:path'
 import { logger } from '../logger.js'
 import { createAgentMessage } from '../db.js'
 import { MAIN_AGENT_ID, RESERVED_AGENT_IDS } from '../config.js'
-import { isValidModelId, InvalidModelIdError } from '../model-id.js'
+import { InvalidModelIdError } from '../model-id.js'
 import { isModelUnsupportedByCli, CLAUDE_MODEL_MIN_CLI } from '../claude-cli-support.js'
 import { measureClaudeCliVersion } from './claude-cli-version.js'
 import { loadCustomProvider } from './custom-providers.js'
-import { agentDir, writeAgentModel, writeAgentCustomProvider, writeAgentSecurityProfile, writeAgentDisplayName, resolveModelId, listAgentNames, DEFAULT_MODEL, readJsonObjectForWrite } from './agent-config.js'
+import { agentDir, writeAgentModel, writeAgentSecurityProfile, writeAgentDisplayName, resolveModelId, resolveNewAgentModel, validAgentModelChoice, listAgentNames, DEFAULT_MODEL, readJsonObjectForWrite } from './agent-config.js'
 import { scaffoldAgentDir, writeAgentSettingsFromProfile, generateClaudeMd, generateSoulMd, inheritedMcpConfigForNewAgent } from './agent-scaffold.js'
 import { validateAgentEngine, preflightCodexHome, syncCodexInstructions, omitDefaultCodexIdentity, type AgentEngineConfig } from './agent-engine.js'
 import { agentTextLang } from './agent-text-lang.js'
@@ -70,7 +71,7 @@ export async function checkAgentCreatable(
   // SECSZIVEK1007: the model id is checked BEFORE anything is created;
   // writeAgentModel used to be the first check, after scaffoldAgentDir, and a
   // malformed id left a half-created agent dir behind.
-  if (!isValidModelId(model)) return { status: 400, body: { error: new InvalidModelIdError(model).message } }
+  if (!validAgentModelChoice(model, customProvider)) return { status: 400, body: { error: new InvalidModelIdError(model).message } }
   // Checked before anything is created, like the model: an agent on a missing provider would not start.
   if (customProvider && !loadCustomProvider(customProvider)) return { status: 400, body: { error: `Unknown custom provider: ${customProvider}` } }
   // PICKERCLIKAPU923: the API is a writer too, not only the picker. A fresh
@@ -96,6 +97,7 @@ export interface AgentBase {
   model: string
   profileId: string
   customProvider: string | null
+  engine?: string
   /** The name as the operator typed it; stored only when it differs from the sanitized id. */
   displayName?: string
 }
@@ -108,8 +110,9 @@ export interface AgentBase {
  */
 export function writeAgentBase(name: string, base: AgentBase): void {
   scaffoldAgentDir(name)
-  writeAgentModel(name, base.model)
-  if (base.customProvider) writeAgentCustomProvider(name, base.customProvider)
+  if (base.engine === 'codex') writeAgentModel(name, base.model, base.customProvider, base.engine)
+  else if (base.customProvider) writeAgentModel(name, base.model, base.customProvider)
+  else writeAgentModel(name, base.model)
   writeAgentSecurityProfile(name, base.profileId)
   writeAgentSettingsFromProfile(name, loadProfileTemplate(base.profileId))
   // A new agent comes up with the context guard ARMED (fleet policy, 2026-09-08).
@@ -242,7 +245,11 @@ export async function createAgentFromSpec(data: Record<string, unknown>, engine?
   // cannot run the shipped default gets the previous tier, not a 422 for a
   // model the caller never picked.
   // ENGINEPILOT: a codex agent has no launchable Claude install to guard, so it takes DEFAULT_MODEL directly.
-  const model = resolveModelId(rawModel || (engineConfig.engine === 'codex' ? DEFAULT_MODEL : await launchableInstallDefault('agent-create', { fresh: true })))
+  const model = engineConfig.engine === 'codex'
+    ? resolveModelId(rawModel || DEFAULT_MODEL)
+    : resolveNewAgentModel(rawModel, !rawModel || rawModel === 'inherit'
+      ? await launchableInstallDefault('agent-create', { fresh: true })
+      : DEFAULT_MODEL, customProvider)
   const profileId = (rawProfile || 'default').trim() || 'default'
 
   // Every refusal (name, model id, custom provider, the CLI gate, description, the main agent's id, a
@@ -250,6 +257,11 @@ export async function createAgentFromSpec(data: Record<string, unknown>, engine?
   // The engine is passed so the CLI launch gate can skip a codex-engine agent (it never runs the Claude CLI).
   const refusal = await checkAgentCreatable(name, model, customProvider, { requireDescription: true, description, engine: engineConfig.engine })
   if (refusal) return { status: refusal.status, body: refusal.body }
+  let personalityModel = model
+  if (!customProvider && engineConfig.engine !== 'codex') {
+    if (model === mayaModelChoice) personalityModel = mayaModel
+    else if (model.startsWith(mayaFixedModelPrefix)) personalityModel = model.slice(mayaFixedModelPrefix.length)
+  }
 
   // The codex preflight (inherited MCP shape, CODEX_HOME) is a refusal like the ones above: it runs
   // before anything is created, so a rejected create leaves no agent directory behind.
@@ -265,7 +277,7 @@ export async function createAgentFromSpec(data: Record<string, unknown>, engine?
   // The synchronous base writes (scaffold, model, provider, security profile and settings, the armed
   // context guard, display name). They come before the personality generation below, the one step
   // that can fail and fall back to a template.
-  writeAgentBase(name, { model, profileId, customProvider, displayName: rawName })
+  writeAgentBase(name, { model, profileId, customProvider, displayName: rawName, engine: engineConfig.engine })
 
   // A plain Claude agent's agent-config.json carries no engine fields. When the request carries
   // engine fields, merge them into the base config, never replace it.
@@ -298,7 +310,7 @@ export async function createAgentFromSpec(data: Record<string, unknown>, engine?
   const personaWrittenByUs = new Set<string>()
   try {
     const [claudeMd, soulMd] = await Promise.all([
-      generateClaudeMd(name, description, model),
+      generateClaudeMd(name, description, personalityModel),
       generateSoulMd(name, description),
     ])
     for (const [f, content] of [[claudeMdFile, claudeMd], [soulMdFile, soulMd]] as const) {
@@ -343,7 +355,7 @@ export async function createAgentFromSpec(data: Record<string, unknown>, engine?
     let templateWritten = false
     try {
       for (const [f, content] of [
-        [claudeMdFile, fallbackClaudeMd(name, description, model)],
+        [claudeMdFile, fallbackClaudeMd(name, description, personalityModel)],
         [soulMdFile, fallbackSoulMd(name, description)],
       ] as const) {
         if (personaWrittenByUs.has(f.file)) continue

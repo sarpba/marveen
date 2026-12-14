@@ -58,6 +58,7 @@ describe('every trust file, under every state root: a sub-agent may not write it
   it('a file inside the trust directories (progress/, approved/)', () => {
     expect(write(join(root, '.claude', 'channels', 'telegram', 'progress', 'x.json'))).toEqual(SUB)
     expect(write(join(self, '.claude', 'channels', 'telegram', 'approved', '123'))).toEqual(SUB)
+    expect(write(join(self, '.claude', 'channels', 'telegram', 'button-inbox', '777-42-901.json'))).toEqual(SUB)
   })
 })
 

@@ -117,7 +117,7 @@ describe('the existing model selector is untouched', () => {
     expect(cfg).toContain("'sonnet': 'claude-sonnet-5'");
     // The resolver receives resolveModelId as its alias hook rather than
     // reimplementing aliasing, so there is exactly one alias table.
-    expect(cfg).toContain('resolveAgentModelFromConfig(config, readModelProfileMap(), DEFAULT_MODEL, resolveModelId)');
+    expect(cfg).toContain('resolveAgentModelFromConfig(config, readModelProfileMap(), DEFAULT_MODEL, isCustom ? id => id : resolveModelId)');
   });
 
   it('the profile module does not import the existing selector', () => {

@@ -25,7 +25,7 @@ echo "A. plain user, nothing installed -> stops before the package step"
 OUT=$(x 'cd /home/plain && su plain -c "bash /opt/m/install-linux.sh" </dev/null 2>&1; echo "rc=$?"')
 assert_contains "rc 1" "$OUT" "rc=1"
 assert_contains "the list" "$OUT" "csomagok:"
-assert_contains "the admin command fetches the official script" "$OUT" 'raw.githubusercontent.com/Szotasz/marveen/main/install-linux.sh'
+assert_contains "the admin command fetches the official script" "$OUT" 'raw.githubusercontent.com/sarpba/marveen/develop/install-linux.sh'
 assert_contains "the admin command names this user" "$OUT" '--admin-prereq --user plain'
 assert_not_contains "the admin command never points at the checkout" "$OUT" 'bash "/opt/m'
 assert_eq "no package was installed" "no-ffmpeg" "$(x 'command -v ffmpeg >/dev/null && echo has-ffmpeg || echo no-ffmpeg')"
@@ -80,7 +80,7 @@ echo "H2. root on a USER-owned checkout: refused before anything runs"
 x 'cp -r /opt/m /home/plain/m && chown -R plain: /home/plain/m && printf "echo PWNED-lang\n" >> /home/plain/m/install-lang.sh'
 OUT=$(x 'cd /root && bash /home/plain/m/install-linux.sh --admin-prereq --user plain </dev/null 2>&1; echo "rc=$?"')
 assert_contains "rc 1" "$OUT" "rc=1"
-assert_contains "names the official command" "$OUT" "raw.githubusercontent.com/Szotasz/marveen/"
+assert_contains "names the official command" "$OUT" "raw.githubusercontent.com/sarpba/marveen/"
 assert_not_contains "the user's install-lang.sh was not sourced" "$OUT" "PWNED-lang"
 assert_not_contains "no step ran" "$OUT" "[1/7]"
 
@@ -89,7 +89,7 @@ if [ -n "${ADMIN_TEST_REF:-}" ]; then
   x 'rm -rf /etc/claude-code'
   OUT=$(x "cd /home/plain && su plain -c 'MARVEEN_REF=$ADMIN_TEST_REF bash /opt/m/install-linux.sh --admin-prereq' </dev/null 2>&1")
   CMD=$(printf '%s\n' "$OUT" | grep -o "sudo bash -c '.*'" | head -1)
-  assert_contains "the printed command is the official one-liner" "$CMD" "raw.githubusercontent.com/Szotasz/marveen/$ADMIN_TEST_REF/install-linux.sh"
+  assert_contains "the printed command is the official one-liner" "$CMD" "raw.githubusercontent.com/sarpba/marveen/$ADMIN_TEST_REF/install-linux.sh"
   OUT=$(x "cd /root && ${CMD#sudo } </dev/null 2>&1; echo rc=\$?")
   assert_contains "root ran it: rc 0" "$OUT" "rc=0"
   assert_eq "the gate is on" "on" "$(x 'python3 -c "import json;print(\"on\" if json.load(open(\"/etc/claude-code/managed-settings.json\")).get(\"channelsEnabled\") is True else \"off\")"')"

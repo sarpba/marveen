@@ -39,7 +39,8 @@ run_pre() {
   fi
   printf '#!/bin/bash\ncase "$1" in -u) echo %s ;; -un) echo qauser ;; -nG) echo "%s" ;; *) echo "uid=%s" ;; esac\n' "$3" "$1" "$3" > "$d/bin/id"
   printf '#!/bin/bash\n[ "$1" = -n ] && exit %s\nexit 1\n' "$( [ "$2" = 1 ] && echo 0 || echo 1 )" > "$d/bin/sudo"
-  chmod +x "$d/bin/"*
+  chmod +x "$d/bin/id" "$d/bin/sudo"
+  if [ -f "$d/bin/loginctl" ]; then chmod +x "$d/bin/loginctl"; fi
   [ -n "$6" ] && printf '%s' "$6" > "$d/etc/ms.json"
   sed "s#/etc/claude-code/managed-settings.json#$d/etc/ms.json#" "$TMP/pre.sh" > "$d/pre.sh"
   cat > "$d/run.sh" <<EOF
@@ -66,9 +67,9 @@ assert_contains "lists the packages" "$OUT" "ffmpeg nodejs"
 assert_contains "names the Node version" "$OUT" "18"
 assert_contains "the gate is reported missing" "$OUT" "/etc/claude-code"
 assert_contains "the stated limit (ollama, bumblebee)" "$OUT" "ollama"
-assert_contains "the admin command fetches the official script" "$OUT" 'raw.githubusercontent.com/Szotasz/marveen/main/install-linux.sh'
+assert_contains "the admin command fetches the official script" "$OUT" 'raw.githubusercontent.com/sarpba/marveen/develop/install-linux.sh'
 assert_contains "the admin command names this user" "$OUT" '--admin-prereq --user qauser'
-assert_contains "the admin command carries the ref to the fetched script" "$OUT" 'MARVEEN_REF=main bash'
+assert_contains "the admin command carries the ref to the fetched script" "$OUT" 'MARVEEN_REF=develop bash'
 assert_not_contains "the admin command never points at a user path" "$OUT" '/home/'
 
 echo "1b. non-admin, no node at all -> says 'not installed', not 'version 0'"
@@ -129,7 +130,7 @@ echo "7. --admin-prereq without root, --help"
 if [ "$(id -u)" -ne 0 ]; then
   OUT="$(MARVEEN_LANG=en /bin/bash "$REPO/install-linux.sh" --admin-prereq 2>&1 </dev/null)"; RC=$?
   assert_eq "non-root --admin-prereq: rc" 1 "$RC"
-  assert_contains "non-root: names the official command" "$OUT" "raw.githubusercontent.com/Szotasz/marveen/main/install-linux.sh"
+  assert_contains "non-root: names the official command" "$OUT" "raw.githubusercontent.com/sarpba/marveen/develop/install-linux.sh"
   assert_not_contains "non-root: no step ran" "$OUT" "[1/7]"
 fi
 OUT="$(/bin/bash "$REPO/install-linux.sh" --help 2>&1)"
@@ -163,7 +164,7 @@ g() { # env... ; runs the guard copy in $GD as "root" with --admin-prereq
 GD="$TMP/g1"; mk_guard "$GD"; chmod 755 "$GD"
 g FAKE_UID=1000
 assert_eq "a user-owned script: rc" 1 "$RC"
-assert_contains "a user-owned script: refused, with the official command" "$OUT" "raw.githubusercontent.com/Szotasz/marveen/main/install-linux.sh"
+assert_contains "a user-owned script: refused, with the official command" "$OUT" "raw.githubusercontent.com/sarpba/marveen/develop/install-linux.sh"
 assert_not_contains "a user-owned script: nothing ran" "$OUT" "GUARD-PASSED"
 g FAKE_UID=0
 assert_contains "root-owned, 644, safe dirs: passes" "$OUT" "GUARD-PASSED"

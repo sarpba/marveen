@@ -20,6 +20,7 @@ services:
     environment:
       MAYA_BASE_URL: ${MAYA_BASE_URL:-http://host.docker.internal:8079}
       MAYA_MODEL: ${MAYA_MODEL:-}
+      STRATA_BASE_URL: ${STRATA_BASE_URL:-http://host.docker.internal:8080}
       MARVEEN_MODEL_BACKEND: ${MARVEEN_MODEL_BACKEND:-maya}
       MARVEEN_CHANNEL: ${MARVEEN_CHANNEL:-telegram}
       MARVEEN_AGENT_ID: ${MARVEEN_AGENT_ID:-marveen}

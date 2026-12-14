@@ -120,6 +120,25 @@ OUT="$(env -i PATH="$PATH" bash -c '
 ' _ "$TMP/auth.sh" "$TMP/it's auth/pane.env" 2>&1)"
 assert_eq "channels.sh: AUTH_PANE_ENV sources the whole file path" "sourced" "$OUT"
 
+# Recovery preserves the Node keg even when the Homebrew prefix has spaces.
+NODE_KEG="$TMP/it's Homebrew/opt/node@22/bin"
+mkdir -p "$NODE_KEG"
+printf '#!/bin/bash\nexit 0\n' > "$NODE_KEG/node"
+chmod +x "$NODE_KEG/node"
+for S in "$WD" "$SG"; do
+  name="$(basename "$S")"
+  {
+    grep '^sh_single_quote() {' "$S"
+    grep -E '^ *NODE_22_PREFIX=""|^ *if .*GUARD_NODE_BIN_DIR.*NODE_22_PREFIX=' "$S"
+    sed -nE 's/^ *([a-z]+ )?(RESPAWN_CMD="export PATH=[^&]*) && export CLAUDE_CODE_.*$/\2"/p' "$S"
+  } > "$TMP/node-path-$name.sh"
+  OUT="$(GUARD_NODE_BIN_DIR="$NODE_KEG" FLEET_VENV_PREFIX="" bash -c '
+    . "$1"
+    bash -c "$RESPAWN_CMD && command -v node"
+  ' _ "$TMP/node-path-$name.sh")"
+  assert_eq "$name: the Node keg stays first and quoted" "$NODE_KEG/node" "$OUT"
+done
+
 echo
 echo "PASS=$PASS FAIL=$FAIL"
 [ "$FAIL" -eq 0 ]

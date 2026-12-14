@@ -308,10 +308,10 @@ _t() {
     hu:linux.nonadmin_head) echo "Ez a felhasználó nem tud rendszergazdai lépést futtatni (nem root, nincs jelszó nélküli sudo, nincs a sudo/admin/wheel csoportban), és ezek a gépszintű lépések hiányoznak:" ;;
     en:linux.nonadmin_pkgs) echo "packages:" ;;
     hu:linux.nonadmin_pkgs) echo "csomagok:" ;;
-    en:linux.nonadmin_node) echo "Node.js 20 or newer (now: major version)" ;;
-    hu:linux.nonadmin_node) echo "Node.js 20 vagy újabb (most: fő verzió)" ;;
-    en:linux.nonadmin_node_missing) echo "Node.js 20 or newer (now: not installed)" ;;
-    hu:linux.nonadmin_node_missing) echo "Node.js 20 vagy újabb (most: nincs telepítve)" ;;
+    en:linux.nonadmin_node) echo "Node.js 22 or newer (now: major version)" ;;
+    hu:linux.nonadmin_node) echo "Node.js 22 vagy újabb (most: fő verzió)" ;;
+    en:linux.nonadmin_node_missing) echo "Node.js 22 or newer (now: not installed)" ;;
+    hu:linux.nonadmin_node_missing) echo "Node.js 22 vagy újabb (most: nincs telepítve)" ;;
     en:linux.nonadmin_linger) echo "keeping this user's services running (loginctl linger): off; without it the dashboard stops after the install" ;;
     hu:linux.nonadmin_linger) echo "a felhasználó szolgáltatásainak futva tartása (loginctl linger): nincs bekapcsolva; nélküle a dashboard a telepítés után leáll" ;;
     en:linux.adminprereq_user_needs_flag) echo "--user goes only with --admin-prereq." ;;
@@ -353,14 +353,14 @@ _t() {
     en:linux.adminprereq_next_lead) echo "Next, as the user Marveen will run as (no sudo needed):" ;;
     hu:linux.adminprereq_next_lead) echo "Következő lépés, annak a felhasználónak a nevében, akivel a Marveen futni fog (sudo nem kell):" ;;
     # LINUXINSTPREREQ1104: Node.js >= 20, checked after the package step too.
-    en:linux.node_too_old) echo "Node.js is too old for Marveen (v20 or newer is needed). The installed major version:" ;;
-    hu:linux.node_too_old) echo "A Node.js túl régi a Marveenhez (legalább v20 kell). A telepített fő verzió:" ;;
-    en:linux.node_distro_too_old) echo "The nodesource repository could not be added, and this distribution's own nodejs package is too old (v20 or newer is needed), so it was not installed. Its major version:" ;;
-    hu:linux.node_distro_too_old) echo "A nodesource tárolót nem sikerült hozzáadni, a disztribúció saját nodejs csomagja pedig túl régi (legalább v20 kell), ezért nem telepítettem. A fő verziója:" ;;
+    en:linux.node_too_old) echo "Node.js is too old for Marveen (v22 or newer is needed). The installed major version:" ;;
+    hu:linux.node_too_old) echo "A Node.js túl régi a Marveenhez (legalább v22 kell). A telepített fő verzió:" ;;
+    en:linux.node_distro_too_old) echo "The nodesource repository could not be added, and this distribution's own nodejs package is too old (v22 or newer is needed), so it was not installed. Its major version:" ;;
+    hu:linux.node_distro_too_old) echo "A nodesource tárolót nem sikerült hozzáadni, a disztribúció saját nodejs csomagja pedig túl régi (legalább v22 kell), ezért nem telepítettem. A fő verziója:" ;;
     en:linux.node_fix_lead) echo "Fix: run this (it needs internet access to deb.nodesource.com), then start the installer again:" ;;
     hu:linux.node_fix_lead) echo "Javítás: futtasd ezt (a deb.nodesource.com elérése kell hozzá), majd indítsd újra a telepítőt:" ;;
-    en:linux.node_fix_rpm) echo "Fix: install Node.js 20 or newer (from your distribution's nodejs module stream or the nodejs.org packages), then start the installer again." ;;
-    hu:linux.node_fix_rpm) echo "Javítás: telepíts Node.js 20-at vagy újabbat (a disztribúció nodejs modul-folyamából vagy a nodejs.org csomagjaiból), majd indítsd újra a telepítőt." ;;
+    en:linux.node_fix_rpm) echo "Fix: install Node.js 22 or newer (from your distribution's nodejs module stream or the nodejs.org packages), then start the installer again." ;;
+    hu:linux.node_fix_rpm) echo "Javítás: telepíts Node.js 22-at vagy újabbat (a disztribúció nodejs modul-folyamából vagy a nodejs.org csomagjaiból), majd indítsd újra a telepítőt." ;;
     en:linux.apt_lock_unknown) echo "Cannot check who holds the package-manager lock (fuser not installed) -- if it is busy, apt itself will wait up to 3 minutes." ;;
     hu:linux.apt_lock_unknown) echo "Nem tudom megnézni, ki fogja a csomagkezelő zárolást (nincs fuser) -- ha foglalt, az apt maga vár rá legfeljebb 3 percig." ;;
     en:linux.apt_lock_timeout_head) echo "The package-manager lock is STILL held after 5 minutes by:" ;;

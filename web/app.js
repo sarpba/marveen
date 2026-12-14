@@ -5079,10 +5079,10 @@ async function openAgentDetail(agentName) {
   // Settings tab - load Ollama + DeepSeek + custom-provider models then set value
   Promise.all([loadAvailableModels(), loadOllamaModels()]).then(() => {
     const sel = document.getElementById('editAgentModel')
-    const configured = currentAgent.model
-    const mv = configured?.startsWith('strata:') && !currentAgent.customProvider
-      ? configured
-      : currentAgent.activeModel || configured || 'claude-opus-4-8[1m]'
+    const mv = currentAgent.modelChoice || currentAgent.model || currentAgent.activeModel || 'claude-opus-4-8[1m]'
+    const modelError = document.getElementById('editAgentModelLaunchError')
+    modelError.textContent = currentAgent.modelLaunchError || ''
+    modelError.hidden = !currentAgent.modelLaunchError
     const customProviderId = currentAgent.customProvider || null
     // The model <select> is one shared element reused per agent. A manual
     // OpenRouter id (or openrouter-auto:tier, or custom model) may not be
@@ -5109,7 +5109,7 @@ async function openAgentDetail(agentName) {
         const opt = document.createElement('option')
         opt.value = mv
         opt.className = 'dynamic-model-opt'
-        opt.textContent = mv.startsWith('openrouter-auto:') ? `🔀 ${mv}` : `🔀 ${mv}`
+        opt.textContent = currentAgent.modelChoice ? `Maya · ${currentAgent.model}` : `🔀 ${mv}`
         sel.appendChild(opt)
       }
       sel.value = mv
@@ -5994,10 +5994,13 @@ async function loadAvailableModels() {
           strataGroup.replaceChildren(option)
         }
       }
-      group.hidden = !data.mayaModel
+      group.hidden = !data.mayaChoice
       select.querySelector('.claude-models').hidden = !!data.mayaModel
-      if (data.mayaModel && group.firstChild?.value !== data.mayaModel) {
-        group.replaceChildren(new Option(data.mayaModel, data.mayaModel))
+      if (data.mayaChoice) {
+        const label = `Maya · ${data.mayaChoice.model}`
+        if (group.firstChild?.value !== data.mayaChoice.id || group.firstChild?.textContent !== label) {
+          group.replaceChildren(new Option(label, data.mayaChoice.id))
+        }
       }
     }
     applyClaudeCliGate(data)
@@ -6832,7 +6835,8 @@ document.getElementById('saveModelBtn').addEventListener('click', async () => {
       body: JSON.stringify({ model: newModel, customProvider: customProviderId }),
     })
     if (!res.ok) throw new Error()
-    currentAgent.model = newModel
+    const saved = await res.json()
+    currentAgent.model = saved.model || newModel
     markFieldSaved(customModelInput)
     const triggeredAt = Math.floor(Date.now() / 1000)
     document.getElementById('agentDetailModelRestarting').hidden = false
@@ -6847,10 +6851,13 @@ document.getElementById('saveModelBtn').addEventListener('click', async () => {
       // RESTARTSTOPPED1005: a deliberately stopped agent is not restarted; the
       // model is saved and applies at its next start -- not a failure.
       if (restartRes.status === 409) showToast(t('agents.toast.model_saved_stopped'))
-      else showToast(t('agents.restart_failed'), 'error')
+      else {
+        const detail = await restartRes.json().catch(() => null)
+        showToast(detail?.error || t('agents.restart_failed'), 'error')
+      }
       return
     }
-    const activeModel = !isCustom && newModel.startsWith('strata:') ? newModel.slice('strata:'.length) : newModel
+    const activeModel = !isCustom && newModel.startsWith('strata:') ? newModel.slice('strata:'.length) : (saved.model || newModel)
     startModelRestartPolling(name, activeModel, triggeredAt)
   } catch { showToast(t('common.error_save'), 'error') }
 })
@@ -21304,8 +21311,20 @@ function buildSettingRow(def) {
     for (const opt of def.valueSet) {
       const o = document.createElement('option')
       o.value = opt
-      o.textContent = opt
+      if (def.key === 'MARVEEN_WORKER_MODEL_FAST') {
+        o.textContent = opt === '' ? t('settings.worker_model.inherit')
+          : opt === 'maya:default' ? 'Maya'
+          : opt.startsWith('strata:') ? 'Strata'
+          : opt
+      } else {
+        o.textContent = opt
+      }
       valueInput.appendChild(o)
+    }
+    if (def.key === 'MARVEEN_WORKER_MODEL_FAST' && !def.valueSet.includes(originalValue)) {
+      const saved = new Option(t('settings.worker_model.unavailable', { model: originalValue }), originalValue)
+      saved.disabled = true
+      valueInput.prepend(saved)
     }
     valueInput.value = originalValue
   } else if (def.type === 'boolean') {

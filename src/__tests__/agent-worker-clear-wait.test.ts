@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { rmSync } from 'node:fs'
+import { mayaBaseUrl, mayaEnabled, mayaModel } from '../../scripts/lib/maya.mjs'
+import { DEFAULT_AGENT_MODEL } from '../config.js'
+import { workerModelRevision } from '../web/agent-worker.js'
 
 // 0038ce9c: after sending /clear to the interactive worker, the agent-worker
 // must wait for the PANE to return to an empty prompt before delivering the
@@ -73,6 +76,12 @@ vi.mock('node:child_process', async (importOriginal) => {
     if (file === '/bin/sleep') {
       syncSleepMs(Math.round(parseFloat(args[0]) * 1000))
       return ''
+    }
+    if (args[0] === 'show-environment' && args[3] === 'MARVEEN_WORKER_MODEL_REVISION') {
+      const revision = mayaEnabled
+        ? workerModelRevision('maya', mayaModel, mayaBaseUrl)
+        : workerModelRevision('anthropic', DEFAULT_AGENT_MODEL, '')
+      return 'MARVEEN_WORKER_MODEL_REVISION=' + revision
     }
     if (args[0] === 'send-keys') {
       const litIdx = args.indexOf('-l')

@@ -84,7 +84,18 @@ describe('channels.sh: the main session PATH', () => {
     const found = execFileSync('/bin/bash', ['-c', `${block}\ncommand -v tmux`], { encoding: 'utf-8', env: { PATH: `${p.keg}:/nonexistent`, HOME: '/home/x' } }).trim()
     expect(found).toBe(join(p.bin, 'tmux')) // /home/x does not exist, so the prefix is the first dir with a tmux
   })
-  it('no keg entry, or a standard prefix: byte for byte the old list', () => {
+  it('keeps keg-only Node ahead of the generic executable during startup and recovery', () => {
+    const p = prefix()
+    symlinkSync(process.execPath, join(p.keg, 'node'))
+    symlinkSync(process.execPath, join(p.bin, 'node'))
+    const path = `${p.keg}:${p.bin}:/usr/bin:/bin`
+    const env = { PATH: path, HOME: '/home/x' }
+    expect(execFileSync('/bin/bash', ['-c', `${block}\ncommand -v node`], { encoding: 'utf-8', env }).trim())
+      .toBe(join(p.keg, 'node'))
+    expect(execFileSync('/bin/bash', ['-c', '. "$1"; guard_path_widen; command -v node', '_',
+      join(REPO, 'scripts', 'lib', 'guard-path.sh')], { encoding: 'utf-8', env }).trim()).toBe(join(p.keg, 'node'))
+  })
+  it('no executable Node keg: byte for byte the old list', () => {
     const old = '/home/x/.local/bin:/opt/homebrew/bin:/home/x/.bun/bin:/home/linuxbrew/.linuxbrew/bin:/usr/local/bin:/usr/bin:/bin'
     expect(run('/usr/bin:/bin', '/home/x')).toBe(old)
     expect(run('/opt/homebrew/opt/node@22/bin:/usr/bin:/bin', '/home/x')).toBe(old)

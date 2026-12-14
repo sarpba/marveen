@@ -408,6 +408,7 @@ if [ ! -d "$INSTALL_DIR/agents" ]; then
 fi
 
 CLAUDE_BIN="$(command -v claude)"
+MODEL_NODE="$(dashboard_node)"
 
 # The server writes the hidden list on every start (an empty one too), so a missing
 # list is abnormal: say so once per tick, then start as before (plan 7.2, J1/f).
@@ -440,6 +441,24 @@ for AGENT_DIR in "$INSTALL_DIR/agents"/*/; do
   PROFILE_REFUSAL="$(agent_profile_refusal "$AGENT_DIR")"
   if [ -n "$PROFILE_REFUSAL" ]; then
     echo "$(timestamp) [watchdog] $AGENT_ID: not started: strict/unknown profile ($PROFILE_REFUSAL): left to the dashboard start path" >> "$LOG"
+    continue
+  fi
+
+  # Local model sessions need the dashboard launcher to apply their endpoint
+  # and channel settings. A refused model must never reach the legacy launch.
+  if [ -z "$MODEL_NODE" ] || ! "$MODEL_NODE" --input-type=module -e '
+    const { pathToFileURL } = await import("node:url")
+    const { resolveAgentModelDetailed } = await import(pathToFileURL(process.argv[1]).href)
+    const selected = resolveAgentModelDetailed(process.argv[2])
+    if (selected.launchError) {
+      console.error(selected.launchError)
+      process.exitCode = 1
+    } else if (selected.provider === "maya" || selected.model.startsWith("strata:")) {
+      console.error("Local model session is managed by the dashboard")
+      process.exitCode = 1
+    }
+  ' "$INSTALL_DIR/dist/web/agent-config.js" "$AGENT_ID" >> "$LOG" 2>&1; then
+    echo "$(timestamp) [watchdog] $AGENT_ID: skipping legacy restart, dashboard launch required" >> "$LOG"
     continue
   fi
 

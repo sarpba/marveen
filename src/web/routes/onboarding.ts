@@ -175,8 +175,14 @@ async function noClaudeCredentialYet(): Promise<boolean> {
   return !(await modelConfigured())
 }
 
+async function modelSetupState() {
+  const localModel = mainLocalModel()
+  const claude = localModel === null && await claudeAuthPresent()
+  return { localModel, claude, configured: localModel !== null || claude }
+}
+
 async function modelConfigured(): Promise<boolean> {
-  return mainLocalModel() !== null || await claudeAuthPresent()
+  return (await modelSetupState()).configured
 }
 
 async function claudeAuthPresent(): Promise<boolean> {
@@ -338,8 +344,7 @@ export async function tryHandleOnboarding(ctx: RouteContext): Promise<boolean> {
 
   // Onboarding state so the frontend knows which step to show.
   if (path === '/api/onboarding/status' && method === 'GET') {
-    const localModel = mainLocalModel()
-    const claude = !localModel && await claudeAuthPresent()
+    const { localModel, claude, configured } = await modelSetupState()
     const running = agentsRunning()
     const ch = channelConfigured()
     const pr = paired()
@@ -391,7 +396,7 @@ export async function tryHandleOnboarding(ctx: RouteContext): Promise<boolean> {
       paired: pr,
       // The identity step never re-opens the wizard on an already-configured
       // install: it only participates while first-run setup is incomplete.
-      needsOnboarding: !claude || !running || !ch || !pr,
+      needsOnboarding: !configured || !running || !ch || !pr,
       // ONBOARDNOTG1108 (b): the owner closed the wizard (the machine's flag, whatever origin the dashboard is on).
       dismissed: onboardingDismissedOnServer(),
       // DOCKERUX1118: the wizard shows its language switch in the container only, and compares with the install's.

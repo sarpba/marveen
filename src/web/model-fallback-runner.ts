@@ -1,4 +1,5 @@
 import { join } from 'node:path'
+import { strataModelChoice } from '../../scripts/lib/maya.mjs'
 import { readFileSync, statSync } from 'node:fs'
 import { logger } from '../logger.js'
 import { MAIN_AGENT_ID, PROJECT_ROOT } from '../config.js'
@@ -8,7 +9,7 @@ import { isValidModelId, InvalidModelIdError } from '../model-id.js'
 import {
   listAgentNames,
   readAgentRemoteHost,
-  readAgentModel,
+  resolveAgentModelDetailed,
   writeAgentModel,
   resolveModelId,
   DEFAULT_MODEL,
@@ -21,6 +22,7 @@ import {
   capturePane,
 } from './agent-process.js'
 import { MAIN_CHANNELS_SESSION } from './main-agent.js'
+import { mainLocalModel } from './main-local-model.js'
 import { paneLooksIdle } from '../pane-state.js'
 import { readModelFallbackConfig } from './model-fallback-store.js'
 import { detectsUsageLimit, decideModelAction } from '../model-fallback.js'
@@ -124,10 +126,6 @@ function writeMainModel(model: string): void {
   atomicWriteFileSync(MAIN_SETTINGS_PATH, JSON.stringify(cfg, null, 2))
 }
 
-function readModelFor(name: string): string {
-  return name === MAIN_AGENT_ID ? readMainModel() : readAgentModel(name)
-}
-
 // Test seam (review follow-up): the .env precedence must be measurable.
 export const _mainModelIoForTest = { readMainModel, writeMainModel }
 
@@ -162,6 +160,10 @@ async function restartFor(name: string): Promise<void> {
 }
 
 async function checkAgent(name: string, nowMs: number, revertAfterMs: number, chain: string[]): Promise<void> {
+  const isMain = name === MAIN_AGENT_ID
+  const resolved = isMain ? null : resolveAgentModelDetailed(name)
+  // The subscription quota fallback must not change a local backend.
+  if (isMain ? mainLocalModel() : resolved?.provider === 'maya' || resolved?.model === strataModelChoice || resolved?.launchError) return
   // Sub-agents must be up; the main session is launchd-managed (always present).
   if (name !== MAIN_AGENT_ID && agentRunState(name) !== 'running') return
 
@@ -171,7 +173,7 @@ async function checkAgent(name: string, nowMs: number, revertAfterMs: number, ch
   if (pane == null) return
 
   const limitDetected = detectsUsageLimit(pane)
-  const currentModel = readModelFor(name)
+  const currentModel = resolved?.model ?? readMainModel()
   const action = decideModelAction({
     limitDetected,
     currentModel,

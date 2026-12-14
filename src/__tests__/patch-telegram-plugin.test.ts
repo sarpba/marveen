@@ -4,13 +4,15 @@
 // fixtures/telegram-plugin-0.0.7/server.ts.txt) in a scratch plugins cache.
 import { describe, it, expect, beforeEach, afterEach, afterAll } from 'vitest'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, mkdirSync, copyFileSync, readFileSync, writeFileSync, rmSync, existsSync, statSync, renameSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, copyFileSync, readFileSync, writeFileSync, rmSync, existsSync, statSync, renameSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { scratchPatcher } from './helpers/scratch-patcher.js'
 import ts from 'typescript'
 import { checkWriteEvidence, findEvidence, readEvidenceLines } from '../web/write-evidence.js'
 import { telegramPluginPatchStatus } from '../web/system-status.js'
+import { drainTelegramButtonInbox } from '../web/telegram-inbound-replay.js'
+import { getDb, getPendingMessages, initDatabase } from '../db.js'
 
 const ROOT = join(__dirname, '..', '..')
 // A copy in an empty scratch install (helpers/scratch-patcher.ts): the checkout's own .env never decides a test.
@@ -115,13 +117,28 @@ describe('patch-telegram-plugin.py', () => {
     try {
       const fs = require('node:fs')
       const fn = new Function('writeFileSync', 'statSync', 'renameSync', 'join', 'STATE_DIR', 'chat_id', 'msgId', 'text', 'from', 'ctx', lines[i])
-      fn(fs.writeFileSync, fs.statSync, fs.renameSync, join, stateDir, '42', 901, '/model opus', { id: 42 }, {})
-      fn(fs.writeFileSync, fs.statSync, fs.renameSync, join, stateDir, '42', undefined, 'szia', { id: 42 }, { message: { forward_origin: {} } })
+      fn(fs.writeFileSync, fs.statSync, fs.renameSync, join, stateDir, '42', 901, '/model opus', { id: 42 }, {
+        message: { is_topic_message: true, message_thread_id: 17 },
+      })
+      fn(fs.writeFileSync, fs.statSync, fs.renameSync, join, stateDir, '42', undefined, 'szia', { id: 42 }, {
+        message: { forward_origin: {}, message_thread_id: 23 },
+      })
       const recs = readFileSync(join(stateDir, 'inbound-evidence.jsonl'), 'utf-8').trim().split('\n').map(l => JSON.parse(l))
       expect(recs.map(r => [r.chat_id, r.message_id, r.text])).toEqual([['42', '901', '/model opus'], ['42', null, 'szia']])
       expect(typeof recs[0].at).toBe('number')
       expect(recs.map(r => [r.user_id, r.forwarded])).toEqual([['42', false], ['42', true]])
+      expect(recs.map(r => r.message_thread_id)).toEqual([17, undefined])
     } finally { rmSync(stateDir, { recursive: true, force: true }) }
+  })
+
+  it('evid: upgrades previously patched evidence lines to include the topic exactly once', () => {
+    expect(run().status).toBe(0)
+    const updated = readFileSync(server, 'utf8')
+    const old = updated.replace('message_thread_id: ctx.message?.is_topic_message ? ctx.message.message_thread_id : undefined, ', '')
+    expect(old).not.toBe(updated)
+    writeFileSync(server, old)
+    expect(run().status).toBe(0)
+    expect(readFileSync(server, 'utf8')).toBe(updated)
   })
 
   it('evid: the permission notification (a different method) is not an anchor; a moved anchor leaves evid out loudly', () => {
@@ -269,7 +286,7 @@ describe('kbd: inline answer buttons (c67f5f34)', () => {
     expect(run().status).toBe(0)
     const text = readFileSync(server, 'utf-8')
     const lines = kbdLines(text)
-    expect(lines).toHaveLength(34)
+    expect(lines).toHaveLength(69)
     for (const l of lines) expect(l.endsWith(' ' + KBD_MARKER)).toBe(true)
     const reply = text.indexOf("name: 'reply'")
     const react = text.indexOf("name: 'react'")
@@ -452,7 +469,7 @@ describe('kbd: inline answer buttons (c67f5f34)', () => {
     writeFileSync(server, patchedWithoutKbd(readFileSync(FIXTURE, 'utf-8')))
     const r = run()
     expect(r.stderr).toMatch(/patched .*\(kbd\)/)
-    expect(kbdLines(readFileSync(server, 'utf-8'))).toHaveLength(34)
+    expect(kbdLines(readFileSync(server, 'utf-8'))).toHaveLength(69)
   })
 
   it('a file with the FIRST kbd version (reply keyboard) is rebuilt in place: byte-identical to a fresh patching, no old line left', () => {
@@ -521,7 +538,7 @@ describe('kbd: inline answer buttons (c67f5f34)', () => {
     expect(readState(state).files[0].patches.kbd).toBe('already')
     const off = readFileSync(server, 'utf-8')
     expect(off).not.toContain('MARVEEN-PATCH(tgtopics)')
-    expect(kbdLines(off)).toHaveLength(34)
+    expect(kbdLines(off)).toHaveLength(69)
     const offAgain = run(['--topics', 'off', '--state', state])
     expect(offAgain.stderr).toBe('')
     run(['--topics', 'on', '--state', state])
@@ -597,6 +614,7 @@ interface TapSpec {
   edit?: 'ok' | 'fail' // what editMessageReplyMarkup does
   answerFails?: boolean // answerCallbackQuery rejects (network)
   extra?: Record<string, unknown> // more fields on the message (e.g. is_topic_message, message_thread_id)
+  callbackId?: string
 }
 
 const kb = (...labels: string[]): Btn[][] => labels.map((text, i) => [{ text, callback_data: 'kbd:' + i }])
@@ -609,7 +627,7 @@ function transpile(code: string): string {
   return ts.transpileModule(code, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
 }
 
-function callbackHarness(patched: string, o: { allowFrom?: string[]; handleInbound?: InboundFn; state?: KbdState } = {}) {
+function callbackHarness(patched: string, o: { allowFrom?: string[]; handleInbound?: InboundFn; state?: KbdState; queueDir?: string; botId?: number } = {}) {
   const setLine = patched.split('\n').find(l => l.startsWith('const marveenKbdAnswered = '))
   expect(setLine).toBeDefined()
   expect(syntaxErrors(setLine!)).toEqual([])
@@ -619,7 +637,9 @@ function callbackHarness(patched: string, o: { allowFrom?: string[]; handleInbou
   expect(end).toBeGreaterThan(start)
   expect(patched.indexOf(setLine!)).toBeLessThan(start) // module level, ahead of the handler
   // With a shared state (o.state) the module-level line is not evaluated: the containers come in as parameters.
-  const js = transpile((o.state ? '' : setLine + '\n') + patched.slice(start, end))
+  const js = ts.transpileModule((o.state ? '' : setLine + '\n') + patched.slice(start, end), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+  }).outputText
   const events: string[] = []
   const delivered: Array<{ ctx: FakeCtx; text: string; img: unknown }> = []
   const gateCalls: unknown[][] = []
@@ -637,13 +657,14 @@ function callbackHarness(patched: string, o: { allowFrom?: string[]; handleInbou
   const mcp = { notification: (n: unknown) => { permNotifications.push(n); return Promise.resolve() } }
   class InlineKeyboard { text() { return this } }
   const set = new Function('bot', 'loadAccess', 'handleInbound', 'pendingPermissions', 'mcp', 'InlineKeyboard', 'gate', 'saveAccess',
-    'marveenApprovalCallback', 'STATE_DIR', 'readFileSync', 'fetch', 'MARVEEN_APV_ENV_AT_LOAD', 'PERMISSION_REPLY_RE',
+    'marveenApprovalCallback', 'STATE_DIR', 'readFileSync', 'fetch', 'MARVEEN_APV_ENV_AT_LOAD', 'PERMISSION_REPLY_RE', 'process', 'require',
     ...(o.state ? ['marveenKbdAnswered', 'marveenKbdOpen'] : []), js + '\nreturn marveenKbdAnswered')(
     bot, () => ({ allowFrom: o.allowFrom ?? ['42'] }), handleInbound, pendingPermissions, mcp, InlineKeyboard,
     (...a: unknown[]) => { gateCalls.push(a); return { action: 'pair', code: 'abc123' } },
     (...a: unknown[]) => { saveCalls.push(a) },
-    async (_ctx: FakeCtx, data: string) => { approvals.push(data) }, '/scratch-state', () => '',
+    async (_ctx: FakeCtx, data: string) => { approvals.push(data) }, o.queueDir ?? '/scratch-state', () => '',
     () => { throw new Error('no network in a test') }, {}, /^\s*(y|yes|n|no)\s+([a-km-z]{5})\s*$/i,
+    { pid: process.pid, env: { MARVEEN_TELEGRAM_BUTTON_QUEUE: o.queueDir ? '1' : undefined } }, require,
     ...(o.state ? [o.state.answered, o.state.open] : [])) as Set<string>
   expect(handler).toBeDefined()
   expect(set).toBeInstanceOf(Set)
@@ -660,7 +681,8 @@ function callbackHarness(patched: string, o: { allowFrom?: string[]; handleInbou
       ...(t.inaccessible ? { date: 0 } : { text: 'Kérdés', reply_markup: { inline_keyboard: t.markup ?? kb('Alfa', 'Béta', 'Gamma') } }),
     }
     const ctx: FakeCtx = {
-      callbackQuery: { data: t.data, ...(message ? { message } : {}) },
+      callbackQuery: { id: t.callbackId ?? 'callback1', data: t.data, ...(message ? { message } : {}) },
+      me: { id: o.botId ?? 777 },
       from: t.fromId === null ? undefined : { id: t.fromId ?? 42, username: 'owner' },
       chat: message?.chat,
       answerCallbackQuery: async (a?: { text?: string }) => { answers.push(a); events.push('answer'); if (t.answerFails) throw new Error('network down') },
@@ -723,6 +745,62 @@ describe('kbd: the callback branch and the delivery of a tap (c67f5f34, card 267
     stateDir = mkdtempSync(join(tmpdir(), 'tg-kbd-evid-'))
   })
   afterEach(() => rmSync(stateDir, { recursive: true, force: true }))
+
+  it('queues a local reply before acknowledging it, once per bot and question across restarts', async () => {
+    const root = stateDir
+    const channel = join(root, 'telegram')
+    mkdirSync(channel)
+    const dbPath = join(root, 'buttons.db')
+    initDatabase(dbPath)
+    try {
+      const access = { allowFrom: ['42'] }
+      const first = callbackHarness(patched, { queueDir: channel })
+      expect((await first.press({ data: 'kbd:1', edit: 'fail' })).answers).toEqual([{ text: '✓ Béta' }])
+      expect(first.delivered).toHaveLength(0)
+      const dir = join(channel, 'button-inbox')
+      const pending = join(dir, '777-42-901.json')
+      expect(JSON.parse(readFileSync(pending, 'utf8'))).toMatchObject({ callback_id: 'callback1', text: 'Béta', question_id: 901 })
+      expect(findEvidence(readEvidenceLines(channel), '42', '901')).toBeNull()
+      getDb().exec(`CREATE TRIGGER reject_test_answer BEFORE INSERT ON agent_messages BEGIN
+        SELECT RAISE(ABORT, 'queue temporarily unavailable'); END`)
+      await drainTelegramButtonInbox('test-agent', root, channel, access)
+      expect(getPendingMessages('test-agent')).toHaveLength(0)
+      expect(existsSync(pending)).toBe(true)
+      getDb().exec('DROP TRIGGER reject_test_answer')
+      await drainTelegramButtonInbox('test-agent', root, channel, access)
+      const receipt = pending + '.done'
+      expect(existsSync(receipt)).toBe(true)
+      initDatabase(dbPath)
+      copyFileSync(receipt, pending) // Crash after the database commit, before renaming the file.
+      await drainTelegramButtonInbox('test-agent', root, channel, access)
+      const restarted = callbackHarness(patched, { queueDir: channel })
+      expect((await restarted.press({ data: 'kbd:0', callbackId: 'retry' })).answers).toEqual([{ text: ALREADY }])
+      const secondBot = callbackHarness(patched, { queueDir: channel, botId: 778 })
+      expect((await secondBot.press({ data: 'kbd:0' })).answers).toEqual([{ text: '✓ Alfa' }])
+      await drainTelegramButtonInbox('test-agent', root, channel, access)
+      const messages = getPendingMessages('test-agent')
+      expect(messages).toHaveLength(2)
+      expect(messages[0].content).toContain('reply_to_message_id="901"')
+      expect(messages[0].content).toContain('Béta')
+      expect(messages[0].content).not.toMatch(/\smessage_id=/)
+      expect(messages[1].content).toContain('Alfa')
+    } finally { getDb().close() }
+  })
+
+  it('leaves a local button usable after a failed write and refuses an unpaired tap', async () => {
+    const pendingDir = join(stateDir, 'button-inbox')
+    writeFileSync(pendingDir, '') // A directory cannot be created at this path.
+    const h = callbackHarness(patched, { queueDir: stateDir })
+    const bad = await h.press({ data: 'kbd:1' })
+    expect(bad.answers).toEqual([{ text: 'A válasz mentése sikertelen, próbáld újra.' }])
+    expect(bad.edits).toHaveLength(0)
+    rmSync(pendingDir)
+    const stranger = await h.press({ data: 'kbd:1', fromId: 99, chat: { id: 99, type: 'private' } })
+    expect(stranger.answers).toEqual([{ text: NOT_ALLOWED }])
+    expect(existsSync(pendingDir)).toBe(false)
+    expect((await h.press({ data: 'kbd:1' })).answers).toEqual([{ text: '✓ Béta' }])
+    expect(readdirSync(pendingDir)).toEqual(['777-42-901.json'])
+  })
 
   it('AC-C1: a stranger (not in allowFrom) gets the toast only: no delivery, no edit, no gate/pairing, no saveAccess, no Set entry', async () => {
     const h = callbackHarness(patched, { allowFrom: ['42'] })
@@ -1562,7 +1640,7 @@ describe('kbd: TELEGRAM_REPLY_BUTTONS off', () => {
     expect(text).toContain("description: 'Answer buttons are DISABLED on this install")
     expect(text).not.toContain('Optional one-tap answer buttons')
     for (const l of kbdLines(text)) expect(l.endsWith(' ' + KBD_MARKER)).toBe(true)
-    expect(kbdLines(text)).toHaveLength(35) // the ON side's 34, plus the result warning
+    expect(kbdLines(text)).toHaveLength(70) // the ON side's 69, plus the result warning
     expect(syntaxErrors(text)).toEqual([])
   })
 
@@ -1881,6 +1959,7 @@ describe('kbd: the button toasts follow AGENT_TEXT_LANG', () => {
     answered: 'You already answered this.',
     dead: 'This button no longer works, type your answer.',
     failed: 'Could not record it, type your answer.',
+    retry: 'Could not save your answer. Try again.',
     expired: 'This question has expired, type your answer.',
     expiredButton: '⏱ Expired, type your answer',
   }
@@ -1963,7 +2042,7 @@ describe('kbd: the button toasts follow AGENT_TEXT_LANG', () => {
     const texts = JSON.parse(r.stdout) as Record<string, Record<string, string>>
     expect(Object.keys(texts).sort()).toEqual(['en', 'hu'])
     expect(Object.keys(texts.en).sort()).toEqual(Object.keys(texts.hu).sort())
-    expect(texts.en).toEqual({ not_allowed: EN.notAllowed, answered: EN.answered, dead: EN.dead, failed: EN.failed,
+    expect(texts.en).toEqual({ not_allowed: EN.notAllowed, answered: EN.answered, dead: EN.dead, failed: EN.failed, retry: EN.retry,
       expired: EN.expired, expired_button: EN.expiredButton })
     for (const t of [...Object.values(texts.hu), ...Object.values(texts.en)]) {
       expect(t, t).not.toMatch(/['\\\n]/)

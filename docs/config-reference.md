@@ -811,6 +811,8 @@ A főbb konfigurációs változók a launchd plist-ben (`~/Library/LaunchAgents/
 | `SLACK_BOT_TOKEN` | Slack bot token (ha Slack provider) |
 | `SLACK_CHANNEL_ID` | Slack csatorna ID |
 | `WEB_PORT` | Dashboard port (alapértelmezett: 3420). Telepítéskor megadható a `--port <N>` CLI flaggel (`./install-linux.sh --port 3421`) vagy env-változóként (`WEB_PORT=3421 ./install.sh`). |
+| `MARVEEN_WORKER_MODEL` | A háttérmunkások közös modellje. A folyamat környezete elsőbbséget élvez a `.env` fájllal szemben. Helyi választásként a `maya:default` vagy a [Strata azonosítója](../scripts/lib/maya.mjs) adható meg. |
+| `MARVEEN_WORKER_MODEL_FAST` | A gyors munkás felülbírálása. Üresen a lassú munkás beállítását örökli. Maya módban a dashboard a két helyi szolgáltatót kínálja. A dashboard újraindítása után a munkás szabad munkamenetben alkalmazza a változást. |
 | `ANTHROPIC_API_KEY` | Claude API kulcs |
 | `OWNER_NAME` | A tulajdonos neve (pl. "Jónás Gergő") |
 | `BOT_NAME` | A főágens neve (pl. "Jarvis") |

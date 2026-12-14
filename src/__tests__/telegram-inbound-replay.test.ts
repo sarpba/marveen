@@ -11,10 +11,13 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync, utimesSync, chmodSync, s
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { logger } from '../logger.js'
+import * as settingFlag from '../setting-flag.js'
 import { MAIN_AGENT_ID } from '../config.js'
 import { initDatabase, createAgentMessage, hasAgentMessageContaining, getPendingMessages } from '../db.js'
 import { COORDINATOR_AGENT_ID } from '../channel-coordinator/ingest.js'
 import { EVIDENCE_FILE } from '../web/write-evidence.js'
+import { agentSessionName } from '../web/agent-process.js'
+import { MAIN_CHANNELS_SESSION } from '../web/main-agent.js'
 import {
   REPLAY_LOOKBACK_MS,
   REPLAY_GRACE_MS,
@@ -27,6 +30,8 @@ import {
   stateFilesTrustedIn,
   scanTranscripts,
   buildReplayContent,
+  deliverRunningLocalTelegramInbox,
+  localTelegramInboxSessions,
   replayMissedInbound,
   resetReplayState,
   startTelegramInboundReplay,
@@ -924,6 +929,55 @@ describe('replayMissedInbound', () => {
     const { deps, enqueued } = makeDeps(root, { acceptsAgent: name => name === 'agent-a' })
     expect(await replayMissedInbound(deps, true)).toMatchObject([{ agent: 'agent-a', messageId: '41', result: 'replayed' }])
     expect(enqueued[0].agent).toBe('agent-a')
+  })
+
+  it('uses the live Telegram mode after a deferred model restart, then stops local text delivery after a native launch', async () => {
+    quietLogger()
+    // The operator changes the saved model at NOW. Keep running the old local
+    // pane for another 16 minutes before testing an actual native relaunch.
+    const later = NOW + 16 * 60_000
+    const root = tmpRoot()
+    setupAgent(root, 'agent-a', { evidence: [evidenceLine(DM, '61', 'while the restart is deferred', later - 500)] })
+    const { deps, enqueued } = makeDeps(root, { now: () => later })
+    const session = agentSessionName('agent-a')
+    const local = localTelegramInboxSessions(`${session}\t0\t1\nagent-b\t1\t1\n`)
+    expect([...local]).toEqual([session])
+    expect(await deliverRunningLocalTelegramInbox(async () => local, deps)).toMatchObject([{ messageId: '61', result: 'replayed' }])
+    setupAgent(root, 'agent-a', { evidence: [evidenceLine(DM, '62', 'after the native restart', later - 100)] })
+    const native = localTelegramInboxSessions(`${session}\t0\t0\n`)
+    expect(await deliverRunningLocalTelegramInbox(async () => native, deps)).toEqual([])
+    expect(enqueued).toHaveLength(1)
+  })
+
+  it('starts the main agent local inbox only after its local pane is running', async () => {
+    quietLogger()
+    const root = tmpRoot()
+    const { deps, enqueued } = makeDeps(root, { listAgents: () => [MAIN_AGENT_ID] })
+    setupAgent(root, MAIN_AGENT_ID, { evidence: [evidenceLine(DM, '81', 'sent once the local pane starts', NOW - 100)] })
+    expect(await deliverRunningLocalTelegramInbox(async () => new Set(), deps)).toEqual([])
+    const local = localTelegramInboxSessions(`${MAIN_CHANNELS_SESSION}\t0\t1\n`)
+    expect(await deliverRunningLocalTelegramInbox(async () => local, deps)).toMatchObject([{ messageId: '81', result: 'replayed' }])
+    expect(enqueued).toHaveLength(1)
+  })
+
+  it('keeps the validated topic on local deliveries when Telegram topics are enabled', async () => {
+    quietLogger()
+    const flag = vi.spyOn(settingFlag, 'isSettingOn').mockReturnValue(true)
+    const root = tmpRoot()
+    const records = [
+      { message_id: 41, message_thread_id: '13' },
+      { message_id: 42, message_thread_id: 29 },
+      { message_id: 43, message_thread_id: '9007199254740993' },
+    ].map(fields => JSON.stringify({ ...fields, chat_id: DM, text: 'hello', at: NOW - 100 }))
+    setupAgent(root, MAIN_AGENT_ID, { evidence: records })
+    const { deps, enqueued } = makeDeps(root, { listAgents: () => [MAIN_AGENT_ID] })
+    await replayMissedInbound(deps, true)
+    expect(enqueued).toHaveLength(3)
+    expect(enqueued[0].content).toContain('message_thread_id="13"')
+    expect(enqueued[1].content).toContain('message_thread_id="29"')
+    expect(enqueued[2].content).not.toContain('message_thread_id')
+    flag.mockReturnValue(false)
+    expect(buildReplayContent({ ...entry(), threadId: 13 }, true)).not.toContain('message_thread_id')
   })
 
   it('7h: disabled returns [] and reads nothing', async () => {

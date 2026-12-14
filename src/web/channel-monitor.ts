@@ -6,7 +6,7 @@ import { decideSkipTrace, decideMenuPassTrace, type SkipTraceState } from './mon
 import { releaseOwnRespawnStamp, type OwnRespawnStamp } from './respawn-stamp-release.js'
 import { existsSync, readFileSync, statSync, writeFileSync, utimesSync } from 'node:fs'
 import { hostname, loadavg, cpus, homedir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { execFileSync, execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
 import { makeLazyBinResolver } from '../platform.js'
@@ -1242,14 +1242,16 @@ export function buildMainSessionRespawnCmd(opts: {
   const gromzoSlug = (primaryIsGromzo && primaryReady) || extras.includes(MAIN_GROMZO_PLUGIN_ID)
     ? mainGromzoSlug(opts.mainAgentId ?? MAIN_AGENT_ID)
     : null
+  const telegramViaInbox = opts.customProviderEnv?.endsWith(' && export MARVEEN_LOCAL_TELEGRAM_INBOX=1')
+    && opts.channelStateEnv.name === 'TELEGRAM_STATE_DIR'
   const channelsList = [primary, ...extras]
-    .filter(p => p && !(opts.customProviderEnv?.endsWith(' && export MARVEEN_LOCAL_TELEGRAM_INBOX=1')
-      && opts.channelStateEnv.name === 'TELEGRAM_STATE_DIR' && p === 'telegram@claude-plugins-official'))
+    .filter(p => p && !(telegramViaInbox && p === 'telegram@claude-plugins-official'))
     .map(p => `plugin:${p}`)
   const gromzoToken = gromzoSlug ? gromzoTokenExport(opts.gromzoTokenFile !== undefined ? opts.gromzoTokenFile : gromzoTokenFile(gromzoSlug)) : ''
+  const nodePrefix = process.platform === 'darwin' ? `"${shSingleQuote(dirname(process.execPath) + ':')}"` : ''
   return [
     // FLEETVENV923: same venv-first PATH as startAgentProcess and channels.sh.
-    `export PATH="${fleetVenvPathPrefix()}/opt/homebrew/bin:$HOME/.bun/bin:/home/linuxbrew/.linuxbrew/bin:$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin:$PATH"`,
+    `export PATH="${fleetVenvPathPrefix()}${nodePrefix}/opt/homebrew/bin:$HOME/.bun/bin:/home/linuxbrew/.linuxbrew/bin:$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin:$PATH"`,
     `&& export ${opts.channelStateEnv.name}=${shSingleQuote(opts.channelStateEnv.dir)}`,
     // MCP startup-batch tuning (parity with channels.sh + startAgentProcess):
     // the --channels plugin is a stdio MCP server; the main session runs the
@@ -1307,6 +1309,7 @@ export function buildMainSessionRespawnCmd(opts: {
     `&& { [ ! -f ${shSingleQuote(PANE_AUTH_POST_PATH)} ] || . ${shSingleQuote(PANE_AUTH_POST_PATH)}; }`,
     // HOSTINGERRETEST1125: the custom provider after the auth files, as channels.sh's CUSTOM_PROVIDER_ENV.
     ...(opts.customProviderEnv ? [`&& ${opts.customProviderEnv}`] : []),
+    telegramViaInbox ? '&& export MARVEEN_TELEGRAM_BUTTON_QUEUE=1' : '&& unset MARVEEN_TELEGRAM_BUTTON_QUEUE',
     // GROMZOMAINAGENT1106: the plugin names itself with MXD_AGENT (main-gromzo-launch.ts).
     // MXDAGENTSOCKID1106: and its token file, so a protected main agent's hello is not refused.
     ...(gromzoSlug ? [`&& export MXD_AGENT="${gromzoSlug}" MXD_SCOPE="both"`] : []),

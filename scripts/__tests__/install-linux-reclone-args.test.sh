@@ -21,20 +21,22 @@ awk '/^# Repo bootstrap$/{on=1} on{print} on && /^fi$/{exit}' "$REPO/install-lin
 assert_contains "the flag loop was cut from the real script" "$(cat "$TMP/flags.sh")" '--port|--web-port)'
 assert_contains "the re-exec was cut from the real script" "$(cat "$TMP/bootstrap.sh")" 'exec bash "$TARGET_DIR/install-linux.sh"'
 
-# run_case <with existing checkout 1/0> <args...>: OUT = what the re-run install-linux.sh saw.
+# run_case <checkout 0/new, 1/fork, 2/other remote, 3/other branch> <args...>: OUT = what the re-run install-linux.sh saw.
 run_case() {
   local existing="$1"; shift
   local d="$TMP/c$RANDOM"; mkdir -p "$d/home" "$d/outside" "$d/bin"
   # The re-run target: a checkout whose installer only reports its argv, one per line.
   local target="$d/home/marveen"
   printf '#!/bin/bash\necho "RERUN argc=$#"\nfor a in "$@"; do echo "ARG[$a]"; done\n' > "$d/rerun.sh"
-  if [ "$existing" = 1 ]; then
+  if [ "$existing" != 0 ]; then
     mkdir -p "$target"; echo '{}' > "$target/package.json"; cp "$d/rerun.sh" "$target/install-linux.sh"
   fi
-  # git stub: `pull` succeeds; `clone ... <dir>` creates the checkout.
+  # Git stub for the remote/ref checks and the fresh clone.
   cat > "$d/bin/git" <<EOF
 #!/bin/bash
 case " \$* " in
+  *" remote get-url origin "*) if [ "$existing" = 2 ]; then echo https://github.com/Szotasz/marveen.git; else echo https://github.com/sarpba/marveen.git; fi ;;
+  *" branch --show-current "*) if [ "$existing" = 3 ]; then echo main; else echo develop; fi ;;
   *" clone "*) dir="\${@: -1}"; mkdir -p "\$dir"; echo '{}' > "\$dir/package.json"; cp "$d/rerun.sh" "\$dir/install-linux.sh" ;;
 esac
 exit 0
@@ -46,7 +48,8 @@ RED= GREEN= ORANGE= NC= DIM= BOLD=
 warn() { echo "WARN \$*"; }
 ok() { echo "OK \$*"; }
 fail() { echo "FAIL \$*"; exit 1; }
-MARVEEN_REF=main
+MARVEEN_REF=develop
+MARVEEN_REPO=https://github.com/sarpba/marveen.git
 INSTALL_DIR="$d/outside"
 $(cat "$TMP/flags.sh")
 $(cat "$TMP/bootstrap.sh")
@@ -79,5 +82,16 @@ run_case 0
 assert_contains "re-run with an empty argv" "$OUT" "RERUN argc=0"
 
 echo ""
+echo "5. an existing checkout of another repository is refused"
+run_case 2
+assert_eq "rc" 1 "$RC"
+assert_contains "names the expected repo" "$OUT" "https://github.com/sarpba/marveen.git"
+
+echo "6. an existing checkout on a different branch is refused"
+run_case 3
+assert_eq "rc" 1 "$RC"
+assert_contains "names the expected branch" "$OUT" "develop"
+echo ""
+
 echo "Results: $PASS/$((PASS + FAIL)) passed"
 [ "$FAIL" -eq 0 ] || { echo "FAILED: $FAIL tests"; exit 1; }

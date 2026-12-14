@@ -528,19 +528,46 @@ if ! command -v brew &>/dev/null; then
   unset _bp_dir _bp_brew
 fi
 
+# Resolve Node before the scripts that read the model settings. Build native
+# modules and run launchd with this same binary, including on keg-only installs.
+node_supported() {
+  local version
+  version="$("$1" --version 2>/dev/null)" || return 1
+  case "$version" in
+    v[0-9]*.*)
+      version="${version%%.*}"
+      [ "${version#v}" -ge 22 ] 2>/dev/null
+      ;;
+    *) return 1 ;;
+  esac
+}
+
+resolve_service_node() {
+  local prefix="" node_bin=""
+  if command -v brew &>/dev/null; then
+    prefix="$(brew --prefix node@22 2>/dev/null || true)"
+    if [ ! -x "$prefix/bin/node" ] || [ -z "$prefix" ]; then
+      echo -e "  ${ORANGE}node@22 telepítése a launchd szolgáltatásokhoz...${NC}"
+      brew install node@22 || true
+      prefix="$(brew --prefix node@22 2>/dev/null || true)"
+    fi
+    if [ -n "$prefix" ] && node_supported "$prefix/bin/node"; then
+      node_bin="$prefix/bin/node"
+    fi
+  fi
+  if [ -z "$node_bin" ]; then
+    node_bin="$(command -v node || true)"
+    node_supported "$node_bin" || fail "Node.js 22 vagy újabb szükséges. Telepítsd: brew install node@22"
+  fi
+  NODE_PATH="$node_bin"
+  NODE_BIN_DIR="${NODE_PATH%/*}"
+}
+
 MISSING=0
-check_cmd "node" "Node.js (v20+)" || MISSING=1
-check_cmd "npm" "npm" || MISSING=1
 check_cmd "tmux" "tmux" || MISSING=1
 check_cmd "git" "git" || MISSING=1
-
-# Check Node version
-if command -v node &>/dev/null; then
-  NODE_VER=$(node -v | sed 's/v//' | cut -d. -f1)
-  if [ "$NODE_VER" -lt 20 ]; then
-    echo -e "  ${RED}✗${NC} Node.js verzio: $(node -v) (minimum: v20)"
-    MISSING=1
-  fi
+if ! command -v brew &>/dev/null && { ! node_supported "$(command -v node || true)" || ! command -v npm &>/dev/null; }; then
+  MISSING=1
 fi
 
 if [ "$MISSING" -eq 1 ]; then
@@ -560,11 +587,15 @@ if [ "$MISSING" -eq 1 ]; then
       fail "Homebrew telepitese sikertelen. Telepitsd manualisan (https://brew.sh) es futtasd ujra az installert."
     fi
   fi
-  command -v node &>/dev/null || brew install node@22
   command -v tmux &>/dev/null || brew install tmux
   command -v git &>/dev/null || brew install git
   echo -e "${GREEN}$(_t macos.deps_installed)${NC}"
 fi
+
+resolve_service_node
+export PATH="$NODE_BIN_DIR:$PATH"
+ok "Node.js $("$NODE_PATH" --version)"
+check_cmd "npm" "npm" || fail "npm nem található a Node.js mellől."
 
 # Bun: no longer here. GROMZONOPROVIDER1108: installed after the channel choice ("bun-install" below), only for a
 # channel whose plugin runs on Bun (telegram, discord).
@@ -1157,49 +1188,6 @@ fi
 BRAND_NAME="$BOT_NAME"
 SERVICE_ID="$MAIN_AGENT_ID"
 
-# Resolve the Node the launchd SERVICES will run, and pin the whole install to
-# it. Idempotent: sets NODE_PATH / NODE_BIN_DIR once, both the npm step below and
-# the launchagent step later call it.
-#
-# This used to live only in the launchagent step, ~600 lines further down -- long
-# AFTER `npm rebuild better-sqlite3`. So the install compiled the native module
-# against whatever generic `node` was on the operator's PATH (v25/v26, ABI 141)
-# and THEN handed the services node@22 (ABI 127). The pin worked exactly as
-# designed and the module was still built for the wrong runtime:
-#
-#   better_sqlite3.node was compiled against NODE_MODULE_VERSION 141.
-#   This version of Node.js requires NODE_MODULE_VERSION 127.
-#
-# `channels` survived (it touches no DB); the dashboard died on its first
-# require, so store/.dashboard-token -- written on first successful boot -- was
-# never created, and the installer still printed "sikeresen telepitve".
-resolve_service_node() {
-  [ -n "${NODE_PATH:-}" ] && [ -x "${NODE_PATH:-}" ] && return 0
-
-  # Homebrew's generic `node` symlink auto-upgrades to new majors whose ABI
-  # breaks the prebuilt better-sqlite3. node@22 is keg-only, so a generic `node`
-  # of any major can coexist -- pin to its keg path.
-  local prefix
-  prefix="$(brew --prefix node@22 2>/dev/null || true)"
-
-  if { [ -z "$prefix" ] || [ ! -x "$prefix/bin/node" ]; } && command -v brew &>/dev/null; then
-    echo -e "  ${ORANGE}node@22 telepitese a launchd szolgaltatasokhoz (ABI-stabil better-sqlite3)...${NC}"
-    brew install node@22 || true
-    prefix="$(brew --prefix node@22 2>/dev/null || true)"
-  fi
-
-  if [ -n "$prefix" ] && [ -x "$prefix/bin/node" ]; then
-    NODE_PATH="$prefix/bin/node"
-  else
-    # Last-resort fallback: node@22 could not be installed (e.g. no brew). The
-    # services may still break on an ABI-incompatible node -- warn loudly.
-    NODE_PATH="$(which node)"
-    echo -e "  ${RED}Figyelem:${NC} node@22 nem elerheto, a szolgaltatasok ${NODE_PATH}-ra allnak. ABI-hiba eseten telepitsd: brew install node@22"
-  fi
-
-  NODE_BIN_DIR="$(dirname "$NODE_PATH")"
-}
-
 # Step 5: Install dependencies
 INSTALL_STEP="bun-install"
 # GROMZONOPROVIDER1108: Bun only for a channel plugin that runs on it (telegram, discord); Slack and Gromzo run on Node.
@@ -1222,7 +1210,6 @@ INSTALL_STEP="npm-install"
 echo ""
 echo -e "${BOLD}$(_t section_5)${NC}"
 cd "$INSTALL_DIR"
-resolve_service_node
 # Prepending NODE_BIN_DIR is what makes the rebuild target the SERVICE runtime:
 # npm resolves `node` through PATH, and node-gyp compiles against the node that
 # resolves. Same reason the install runs under it too -- it can fetch or build
@@ -1961,7 +1948,7 @@ else
     # csak hagyja ki bumblebee-t (a _go_version_ok ujra-ellenoriz lentebb).
     if brew install go; then
       # Frissitjuk a PATH-ot az uj Go binary-re
-      export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+      export PATH="$NODE_BIN_DIR:/opt/homebrew/bin:/usr/local/bin:$PATH"
     else
       echo -e "  ${ORANGE}!${NC} Go telepites sikertelen -- bumblebee kihagyva."
     fi
@@ -2003,10 +1990,7 @@ echo -e "${BOLD}$(_t section_7)${NC}"
 PLIST_DIR="$HOME/Library/LaunchAgents"
 mkdir -p "$PLIST_DIR"
 
-# Pin launchd services to the SAME Node the native module was just compiled
-# against (see resolve_service_node above, called from the npm-install step).
-# The resolution used to live here, which is why the two disagreed.
-resolve_service_node
+# Node was selected before the build. Both launchd services use that runtime.
 # Launchd labels key off SERVICE_ID. SERVICE_ID == MAIN_AGENT_ID for a
 # brand-unaware (default) install, so these labels are unchanged unless the
 # operator picked a distinct brand above.

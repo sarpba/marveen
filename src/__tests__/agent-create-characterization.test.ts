@@ -244,8 +244,7 @@ describe('POST /api/agents: the base writes, in order, with their arguments', ()
     expect(r.pastBaseWrites).toBe(true)
     expect(r.writes).toEqual([
       ['scaffoldAgentDir', 'my-agent'],
-      ['writeAgentModel', 'my-agent', 'claude-sonnet-5'],
-      ['writeAgentCustomProvider', 'my-agent', 'known-prov'],
+      ['writeAgentModel', 'my-agent', 'claude-sonnet-5', 'known-prov'],
       ['writeAgentSecurityProfile', 'my-agent', 'researcher'],
       ['writeAgentSettingsFromProfile', 'my-agent', { loadedProfile: 'researcher' }],
       ['seedContextGuardForNewAgent', 'my-agent'],

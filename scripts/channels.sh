@@ -766,25 +766,29 @@ unset TMUX
 # is not stored anywhere, but every launchd PATH the installer ever wrote starts with node@22's keg,
 # <prefix>/opt/node@22/bin (NODE_BIN_DIR), and update.sh never rewrites that plist. So <prefix>/bin is derived from
 # the inherited PATH: the first keg entry whose <prefix>/bin exists and is not one the list already has. It goes
-# right after ~/.local/bin (the native claude still wins). No keg entry = the list exactly as before.
+# right after ~/.local/bin (the native claude still wins). Keep the node@22 keg itself before generic Node binaries.
 # src/platform.ts knownBinDirs() applies the same rule for the dashboard.
 BREW_PREFIX_BIN=""
+NODE_22_BIN=""
 while IFS= read -r -d : _bp_dir; do
   case "$_bp_dir" in
     /?*/opt/node@[0-9]/bin|/?*/opt/node@[0-9][0-9]/bin) ;;
     *) continue ;;
   esac
+  if [ -z "$NODE_22_BIN" ] && [[ "$_bp_dir" == */opt/node@22/bin ]] && [ -x "$_bp_dir/node" ]; then
+    NODE_22_BIN="$_bp_dir:"
+  fi
+  [ -n "$BREW_PREFIX_BIN" ] && continue
   _bp_bin="${_bp_dir%/opt/node@*/bin}/bin"
   case "$_bp_bin" in
     /opt/homebrew/bin|/usr/local/bin|/usr/bin|/bin) continue ;;
   esac
   if [ -d "$_bp_bin" ]; then
     BREW_PREFIX_BIN="$_bp_bin:"
-    break
   fi
 done <<< "${PATH:-}:"
 unset _bp_dir _bp_bin
-export PATH="$HOME/.local/bin:${BREW_PREFIX_BIN}/opt/homebrew/bin:$HOME/.bun/bin:/home/linuxbrew/.linuxbrew/bin:/usr/local/bin:/usr/bin:/bin"
+export PATH="${NODE_22_BIN}$HOME/.local/bin:${BREW_PREFIX_BIN}/opt/homebrew/bin:$HOME/.bun/bin:/home/linuxbrew/.linuxbrew/bin:/usr/local/bin:/usr/bin:/bin"
 # /ISSUE1968BREWPREFIX
 
 # FLEETVENV923: the fleet Python venv's bin/ goes FIRST, when it is set and
@@ -1526,6 +1530,9 @@ fi
 if [ "${CHANNEL_PROVIDER:-}" = telegram ] && [[ "$CUSTOM_PROVIDER_ENV" == *" && export MARVEEN_LOCAL_TELEGRAM_INBOX=1 && "* ]]; then
   CHANNELS_ARG="${CHANNELS_ARG// plugin:telegram@claude-plugins-official/}"
   [ "$CHANNELS_ARG" != "--channels" ] || CHANNELS_ARG=""
+  CUSTOM_PROVIDER_ENV="${CUSTOM_PROVIDER_ENV}export MARVEEN_TELEGRAM_BUTTON_QUEUE=1 && "
+else
+  CUSTOM_PROVIDER_ENV="${CUSTOM_PROVIDER_ENV}unset MARVEEN_TELEGRAM_BUTTON_QUEUE && "
 fi
 unset _node_bin
 

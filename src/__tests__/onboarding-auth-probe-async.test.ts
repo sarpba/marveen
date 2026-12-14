@@ -8,7 +8,15 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 
-const H = vi.hoisted(() => ({ root: '' }))
+const H = vi.hoisted(() => {
+  vi.stubEnv('MARVEEN_MODEL_BACKEND', 'anthropic')
+  return { root: '', localModel: null as { label: 'Maya' | 'Strata'; model: string; baseUrl: string } | null }
+})
+
+vi.mock('../web/main-local-model.js', async (orig) => ({
+  ...await orig<typeof import('../web/main-local-model.js')>(),
+  mainLocalModel: () => H.localModel,
+}))
 
 vi.mock('../config.js', async (orig) => {
   const a = await orig<typeof import('../config.js')>()
@@ -88,6 +96,7 @@ beforeAll(async () => {
 }, 30_000)
 
 afterEach(() => {
+  H.localModel = null
   delete process.env.FAKE_SLEEP
   delete process.env.FAKE_AUTH
   delete process.env.FAKE_READ_STDIN
@@ -96,6 +105,7 @@ afterEach(() => {
   L.restart.mockClear()
 })
 afterAll(() => {
+  vi.unstubAllEnvs()
   Object.defineProperty(process, 'platform', realPlatform)
   process.env.PATH = origPath
   rmSync(tmpRoot, { recursive: true, force: true })
@@ -140,6 +150,27 @@ async function callWithBody(method: string, path: string, body: unknown) {
 }
 
 describe('onboarding auth probes are async', () => {
+  it.each(['Maya', 'Strata'] as const)('reports onboarding complete for a paired %s install', async (label) => {
+    H.localModel = { label, model: 'offline-fixture', baseUrl: 'http://localhost:8079' }
+    const envVar = channelStateDirEnvVar(CHANNEL_PROVIDER)
+    const stateDir = join(tmpRoot, 'paired-local-' + label)
+    mkdirSync(stateDir, { recursive: true })
+    writeFileSync(join(stateDir, '.env'), 'TELEGRAM_BOT_TOKEN=x\n')
+    const original = process.env[envVar]
+    process.env[envVar] = stateDir
+    try {
+      expect((await call()).json.needsOnboarding).toBe(true)
+      writeFileSync(join(stateDir, 'access.json'), JSON.stringify({ allowFrom: ['1'] }))
+      expect((await call()).json).toMatchObject({
+        localModel: { label }, claudeAuthPresent: false, needsOnboarding: false,
+        agentsRunning: true, channelConfigured: true, paired: true,
+      })
+    } finally {
+      if (original === undefined) delete process.env[envVar]
+      else process.env[envVar] = original
+    }
+  })
+
   it('instrument positive control: sync busy-wait is detected', async () => {
     const stall = await stallDuring(async () => {
       const end = Date.now() + 300

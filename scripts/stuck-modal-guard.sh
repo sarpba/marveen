@@ -583,6 +583,9 @@ run_guard() {
   if [ "${SMG_PROVIDER:-}" = telegram ] && [[ "$CUSTOM_PROVIDER_ENV" == *" && export MARVEEN_LOCAL_TELEGRAM_INBOX=1 && "* ]]; then
     CHAN_ARG="${CHAN_ARG// plugin:telegram@claude-plugins-official/}"
     [ "$CHAN_ARG" != "--channels" ] || CHAN_ARG=""
+    CUSTOM_PROVIDER_ENV="${CUSTOM_PROVIDER_ENV}export MARVEEN_TELEGRAM_BUTTON_QUEUE=1 && "
+  else
+    CUSTOM_PROVIDER_ENV="${CUSTOM_PROVIDER_ENV}unset MARVEEN_TELEGRAM_BUTTON_QUEUE && "
   fi
   # FLEETVENV923: the fleet venv's bin/ first, exactly as channels.sh boots the
   # session -- a respawn must not hand it a different python3 (#1626 review).
@@ -601,7 +604,10 @@ run_guard() {
   # (scripts/gromzo-needs-auth-pane.sh). No helper (a half-updated tree): no step, the respawn as before.
   . "$INSTALL_DIR/scripts/gromzo-needs-auth-pane.sh" 2>/dev/null || gromzo_needs_auth_pane_step() { :; }
   local GROMZO_NA_STEP; GROMZO_NA_STEP="$(gromzo_needs_auth_pane_step "$INSTALL_DIR" "$CHAN_ARG")"
-  local RESPAWN_CMD="export PATH=\"${FLEET_VENV_PREFIX}\$HOME/.local/bin:/opt/homebrew/bin:\$HOME/.bun/bin:/home/linuxbrew/.linuxbrew/bin:/usr/local/bin:/usr/bin:/bin\" && export CLAUDE_CODE_DISABLE_AGENT_VIEW=1 && { [ \"\$(id -u)\" != 0 ] || export IS_SANDBOX=1; } && ${PANE_AUTH_SRC}${CFG_ENV}${PANE_AUTH_POST}${CUSTOM_PROVIDER_ENV}${GROMZO_ENV}${GROMZO_NA_STEP}$CLAUDE_Q --dangerously-skip-permissions${SETTINGS_FLAG} ${MODEL_FLAG}${CHAN_ARG}"
+  local NODE_22_PREFIX
+  NODE_22_PREFIX=""
+  if [ -n "$GUARD_NODE_BIN_DIR" ]; then NODE_22_PREFIX="\"$(sh_single_quote "$GUARD_NODE_BIN_DIR:")\""; fi
+  local RESPAWN_CMD="export PATH=\"${FLEET_VENV_PREFIX}${NODE_22_PREFIX}\$HOME/.local/bin:/opt/homebrew/bin:\$HOME/.bun/bin:/home/linuxbrew/.linuxbrew/bin:/usr/local/bin:/usr/bin:/bin\" && export CLAUDE_CODE_DISABLE_AGENT_VIEW=1 && { [ \"\$(id -u)\" != 0 ] || export IS_SANDBOX=1; } && ${PANE_AUTH_SRC}${CFG_ENV}${PANE_AUTH_POST}${CUSTOM_PROVIDER_ENV}${GROMZO_ENV}${GROMZO_NA_STEP}$CLAUDE_Q --dangerously-skip-permissions${SETTINGS_FLAG} ${MODEL_FLAG}${CHAN_ARG}"
 
   log "stuck modal not cleared by Escape -- respawn-pane $SESSION (respawn #$((count+1)))"
   # G: alert ONLY after the respawn-pane actually succeeds, so a failed respawn

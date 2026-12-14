@@ -9,6 +9,7 @@ import { Readable } from 'node:stream'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { mayaEnabled, mayaFixedModelPrefix, mayaModel } from '../../scripts/lib/maya.mjs'
 
 const h = vi.hoisted(() => ({
   vault: new Map<string, string>(),
@@ -171,7 +172,8 @@ describe('the decision and the consumer', () => {
     const { body } = await file()
     expect(db.decideApproval({ approvalId: body.approvalId, status: 'approved', evidence: OWNER, expectedContentHash: body.contentHash }).outcome).toBe('decided')
     await settle()
-    expect(h.creates).toEqual([{ name: 'Kutato', description: 'Piackutatás', model: 'claude-sonnet-5', profile: 'default', customProvider: null }])
+    const model = mayaEnabled ? mayaFixedModelPrefix + mayaModel : SPEC.model
+    expect(h.creates).toEqual([{ name: 'Kutato', description: 'Piackutatás', model, profile: 'default', customProvider: null }])
     const a = db.getApproval(body.approvalId)!
     expect([a.consumed_by, a.consumed_ref]).toEqual(['agent_create', body.approvalId])
     expect(h.channelSetups).toEqual([['kutato', 'telegram', { botToken: TOKEN }]])

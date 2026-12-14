@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { mayaEnabled, mayaFixedModelPrefix, mayaModel } from '../../scripts/lib/maya.mjs'
 
 const h = vi.hoisted(() => ({ vault: new Map<string, string>(), root: '' }))
 h.root = mkdtempSync(join(tmpdir(), 'agent-spec-'))
@@ -33,6 +34,7 @@ const { canonicalAgentSpec, canonicalJson, specHash, renderAgentSpec, recheckSto
 const sha = (s: string) => createHash('sha256').update(s, 'utf8').digest('hex')
 const TOKEN = ['123456', ':AAH', 'fakefakefakefakefakefake'].join('')
 const base = { spec_version: 1, name: 'Új Ügynök', description: 'Piackutatás', model: 'claude-sonnet-5', profile: 'default' }
+const approvedModel = mayaEnabled ? mayaFixedModelPrefix + mayaModel : base.model
 
 beforeEach(() => { h.vault = new Map([['TG-BOT-UJ', TOKEN]]) })
 // the requester may read every id here except the ones named NEM-OLVASHATO (the route builds the real rule)
@@ -42,14 +44,14 @@ describe('canonicalAgentSpec: validated before anything is stored', () => {
   it('a full spec: the id, the display name, the resolved model, the defaults, and the secret as a reference with its sha256', async () => {
     const r = await canonicalAgentSpec({ ...base, channel: { provider: 'telegram', botToken: { vault_ref: 'TG-BOT-UJ' } } }, READ)
     expect(r).toEqual({ ok: true, spec: {
-      spec_version: 1, name: 'uj-ugynok', display_name: 'Új Ügynök', description: 'Piackutatás', model: 'claude-sonnet-5', profile: 'default',
+      spec_version: 1, name: 'uj-ugynok', display_name: 'Új Ügynök', description: 'Piackutatás', model: approvedModel, profile: 'default',
       custom_provider: null, channel: { provider: 'telegram', bot_token: { vault_ref: 'TG-BOT-UJ', value_sha256: sha(TOKEN) } },
     } })
   })
 
   it('no model: the guarded install default is resolved now, so the owner approves the model that will be created', async () => {
     const r = await canonicalAgentSpec({ spec_version: 1, name: 'x1', description: 'd' }, READ)
-    expect(r.ok && r.spec.model).toBe('claude-sonnet-5')
+    expect(r.ok && r.spec.model).toBe(approvedModel)
   })
 
   it.each([

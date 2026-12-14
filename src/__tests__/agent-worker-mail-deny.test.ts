@@ -118,7 +118,7 @@ describe('the worker launches with a strict MCP config of its own', () => {
     const ensure = src.slice(src.indexOf('export function ensureWorkerCwd'))
     expect(ensure).toContain('const keptMcp = existsSync(join(homedir(), \'.claude.json\')) ? workerMcpServers() : {}')
     expect(ensure).toContain('writeFileSync(workerMcpConfigPath(ctx), JSON.stringify({ mcpServers: keptMcp }')
-    expect(src).toMatch(/--dangerously-skip-permissions --model \$\{shArg\(workerModel\)\} ` \+\s*\n\s*\/\/[^\n]*\n\s*`--strict-mcp-config --mcp-config \$\{shArg\(workerMcpConfigPath\(ctx\)\)\}`/)
+    expect(src).toContain('--strict-mcp-config --mcp-config ${shArg(workerMcpConfigPath(ctx))}')
   })
 })
 

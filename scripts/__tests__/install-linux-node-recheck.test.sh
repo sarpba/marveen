@@ -1,6 +1,6 @@
 #!/bin/bash
-# LINUXINSTPREREQ1104: install-linux.sh never goes on with a Node.js older than v20.
-# The block under test is cut from the REAL script (from "# Node.js v20+ ellenorzes" up to
+# LINUXINSTPREREQ1104: install-linux.sh never goes on with a Node.js older than v22.
+# The block under test is cut from the REAL script (from "# Node.js v22+ ellenorzes" up to
 # the ffmpeg version line) and run with stubs: node/npm appear on PATH only when a stubbed
 # package step installs them, at the major version the case asks for.
 # Hermetic: throwaway dirs, no sudo, no network, nothing installed.
@@ -15,7 +15,7 @@ assert_not_contains() { case "$2" in *"$3"*) fail_t "$1 (unexpected '$3')" ;; *)
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
-awk '/^# Node.js v20\+ ellenorzes$/{on=1} /^ok "ffmpeg /{on=0} on' "$REPO/install-linux.sh" > "$TMP/block.sh"
+awk '/^# Node.js v22\+ ellenorzes$/{on=1} /^ok "ffmpeg /{on=0} on' "$REPO/install-linux.sh" > "$TMP/block.sh"
 assert_contains "the block was cut from the real script" "$(cat "$TMP/block.sh")" 'NODE_VER=$(node_major)'
 assert_contains "the post-check is in the block" "$(cat "$TMP/block.sh")" 'the rule again, after the package step'
 
@@ -37,7 +37,7 @@ run_case() {
   # sudo: only the nodesource setup pipe reaches it here (apt_run is stubbed below).
   printf '#!/bin/bash\ncat >/dev/null\necho nodesource >> "%s/log"\nexit 0\n' "$d" > "$d/bin/sudo"
   for t in awk grep cat chmod sed; do ln -s "$(command -v $t)" "$d/bin/$t" 2>/dev/null; done
-  chmod +x "$d/bin/"*
+  chmod +x "$d/bin/curl" "$d/bin/apt-cache" "$d/bin/sudo"
   cat > "$d/run.sh" <<EOF
 set -e
 RED= GREEN= ORANGE= NC= DIM= BOLD=
@@ -74,11 +74,11 @@ assert_eq "rc" 0 "$RC"
 assert_contains "reached the end with 22" "$OUT" "REACHED-END node=22"
 assert_contains "nodesource ran" "$LOG" "nodesource"
 
-echo "3. no nodesource, distro candidate 20 -> installs nodejs + npm, goes on"
-run_case apt 0 0 20 20
+echo "3. no nodesource, distro candidate 22 -> installs nodejs + npm, goes on"
+run_case apt 0 0 22 22
 assert_eq "rc" 0 "$RC"
 assert_contains "npm added for the distro package" "$LOG" "npm"
-assert_contains "reached the end with 20" "$OUT" "REACHED-END node=20"
+assert_contains "reached the end with 22" "$OUT" "REACHED-END node=22"
 
 echo "4. dnf gives 18 -> the post-check stops it, with the rpm hint"
 run_case dnf 0 0 0 18
@@ -98,7 +98,13 @@ assert_eq "rc" 1 "$RC"
 assert_contains "names the installed major" "$OUT" "18."
 assert_not_contains "never reached the end" "$OUT" "REACHED-END"
 
-echo "7. English text"
+echo "7. a Node 20 installation needs upgrading"
+run_case apt 20 0 20 20
+assert_eq "rc" 1 "$RC"
+assert_contains "reports the old version" "$OUT" "20."
+assert_not_contains "no unsupported Node installed" "$LOG" "install -y"
+
+echo "8. English text"
 OUT="$(MARVEEN_LANG=en /bin/bash -c ". '$REPO/install-lang.sh'; _t linux.node_too_old; _t linux.node_distro_too_old; _t linux.node_fix_lead; _t linux.node_fix_rpm")"
 assert_not_contains "every key resolves (no raw key)" "$OUT" "linux.node_"
 

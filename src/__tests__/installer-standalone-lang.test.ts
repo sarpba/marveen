@@ -1,9 +1,9 @@
 /**
  * MARVEENLANG1763 (Szotasz/marveen#1763): the README's one-liner
- *   curl -fsSL .../main/install-linux.sh -o install.sh && bash install.sh
+ *   curl -fsSL .../develop/install-linux.sh -o install.sh && bash install.sh
  * stopped at once on line 27, `source "$(dirname "$0")/install-lang.sh"`: a script
  * downloaded on its own has no install-lang.sh next to it. The Windows/WSL wrapper
- * (/tmp/marveen-install.sh) hit the same line.
+ * (marveen-install.sh in its download directory) hit the same line.
  *
  * What each part proves, on the REAL install-linux.sh: its exact prefix up to the
  * end of the language loader (the bytes a user runs), followed by an immediate
@@ -12,7 +12,7 @@
  * - From an EMPTY directory, the README's exact command shape (curl -o install.sh
  *   && bash install.sh), and the Windows/WSL wrapper's shape (downloaded into a
  *   tmp dir as marveen-install.sh, run from another cwd), get past the loader: the language works (hu and en),
- *   the file came from the ref in MARVEEN_REF (default main), the temp copy is
+ *   the file came from the ref in MARVEEN_REF (default develop), the temp copy is
  *   removed.
  * - With install-lang.sh next to the script (a checkout, the Bridge), it is
  *   sourced from there and nothing is downloaded: unchanged behaviour.
@@ -83,7 +83,7 @@ const shells = (() => {
 async function readmeRun(shell: string, env: Record<string, string> = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'marveen-standalone-'))
   const tmp = mkdtempSync(join(tmpdir(), 'marveen-tmpdir-'))
-  const ref = env.MARVEEN_REF || 'main'
+  const ref = env.MARVEEN_REF || 'develop'
   // The README's command, pointed at the local server instead of raw.githubusercontent.com.
   const cmd = `curl -fsSL ${base}/${ref}/install-linux.sh -o install.sh && ${shell} install.sh`
   const r = await run(shell, ['-c', cmd], {
@@ -103,7 +103,7 @@ describe.each(shells)('install-linux.sh run on its own (%s)', (shell) => {
     expect(r.stderr).not.toMatch(/install-lang\.sh: No such file/)
     expect(r.status).toBe(0)
     expect(r.stdout).toContain('LANG_OK:[1/7] Előfeltételek ellenőrzése...')
-    expect(hits).toEqual(['/main/install-linux.sh', '/main/install-lang.sh'])
+    expect(hits).toEqual(['/develop/install-linux.sh', '/develop/install-lang.sh'])
     expect(r.leftovers).toEqual([])
   })
 
@@ -115,14 +115,20 @@ describe.each(shells)('install-linux.sh run on its own (%s)', (shell) => {
     expect(hits).toEqual(['/feature-x/install-linux.sh', '/feature-x/install-lang.sh'])
   })
 
-  it('the Windows/WSL wrapper shape (install-windows.ps1:107): downloaded into a tmp dir as marveen-install.sh and run from there', async () => {
+  it('the Windows handoff uses the same branch for the downloaded installer and its language file', async () => {
     mode = 'ok'; hits.length = 0
     // stand-in for /tmp (never the real one), and a different cwd, as `wsl -- bash -c` has
     const fakeTmp = mkdtempSync(join(tmpdir(), 'marveen-fake-slash-tmp-'))
     const cwd = mkdtempSync(join(tmpdir(), 'marveen-wsl-cwd-'))
     const lang = mkdtempSync(join(tmpdir(), 'marveen-tmpdir-'))
     const target = join(fakeTmp, 'marveen-install.sh')
-    const cmd = `curl -fsSL ${base}/main/install-linux.sh -o ${target} && ${shell} ${target}`
+    const ps1 = readFileSync(join(ROOT, 'install-windows.ps1'), 'utf8')
+    const handoff = ps1.match(/^\s*wsl\b[^\n]*bash -c "([^"\n]*)"/m)?.[1]
+    expect(handoff).toBeDefined()
+    const cmd = handoff!
+      .replace('mkdir -p ~/.cache/marveen-installer && cd ~/.cache/marveen-installer', `cd ${fakeTmp}`)
+      .replace('https://raw.githubusercontent.com/sarpba/marveen', base)
+      .replace('bash marveen-install.sh', `${shell} ${target}`)
     const r = await run(shell, ['-c', cmd], {
       cwd,
       env: { PATH: process.env.PATH || '', HOME: cwd, TMPDIR: lang, TERM: 'xterm-256color', MARVEEN_RAW_BASE: base },
@@ -133,7 +139,7 @@ describe.each(shells)('install-linux.sh run on its own (%s)', (shell) => {
     expect(r.stderr).not.toMatch(/install-lang\.sh: No such file/)
     expect(r.status).toBe(0)
     expect(r.stdout).toContain('LANG_OK:[1/7] Előfeltételek ellenőrzése...')
-    expect(hits).toEqual(['/main/install-linux.sh', '/main/install-lang.sh'])
+    expect(hits).toEqual(['/develop/install-linux.sh', '/develop/install-lang.sh'])
     // nothing but the downloaded script next to it, and no temp copy left
     expect(inFakeTmp).toEqual(['marveen-install.sh'])
     expect(left).toEqual([])
@@ -172,7 +178,7 @@ describe.each(shells)('install-linux.sh run on its own (%s)', (shell) => {
     expect(r.stdout).not.toContain('LANG_OK')
     expect(r.stderr).toContain('Hiba: a telepito nyelvi fajlja (install-lang.sh) nem toltheto le')
     expect(r.stderr).toContain("Error: the installer's language file (install-lang.sh) could not be downloaded")
-    expect(r.stderr).toContain('git clone --branch main https://github.com/Szotasz/marveen.git')
+    expect(r.stderr).toContain('git clone --branch develop https://github.com/sarpba/marveen.git')
     expect(left).toEqual([])
   })
 
@@ -203,8 +209,8 @@ describe('pins', () => {
     expect(SCRIPT.split('# shellcheck source=install-lang.sh').length - 1).toBe(1)
   })
   it('the self-reclone uses the same ref as the language file', () => {
-    expect(SCRIPT).toContain('MARVEEN_REF="${MARVEEN_REF:-main}"')
-    expect(SCRIPT).toContain('git clone --depth 1 --branch "$MARVEEN_REF" https://github.com/Szotasz/marveen.git "$TARGET_DIR"')
+    expect(SCRIPT).toContain('MARVEEN_REF="${MARVEEN_REF:-develop}"')
+    expect(SCRIPT).toContain('git clone --depth 1 --branch "$MARVEEN_REF" "$MARVEEN_REPO" "$TARGET_DIR"')
   })
   it('install-lang.sh defines _t at a line start (the marker the loader checks)', () => {
     expect(LANG).toMatch(/^_t\(\) \{/m)

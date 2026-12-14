@@ -132,7 +132,7 @@ describe('binding: the worker launch path uses the resolver and says so', () => 
   const SRC = readFileSync(join(__dirname, '..', 'web', 'agent-worker.ts'), 'utf-8')
   const launch = SRC.slice(SRC.indexOf('function startWorkerSessionFor('), SRC.indexOf('export function workerContexts('))
   it('startWorkerSessionFor resolves --model through resolveWorkerModel, with the live CLI measurement', () => {
-    expect(launch).toMatch(/const decision = resolveWorkerModel\(\{/)
+    expect(launch).toMatch(/\} : resolveWorkerModel\(\{/)
     expect(launch).toMatch(/installedCli: \(\) => measureClaudeCliVersionSync\(\)\.version/)
     expect(launch).toMatch(/const workerModel = decision\.model/)
     expect(launch).toMatch(/--model \$\{shArg\(workerModel\)\}/)

@@ -1203,6 +1203,15 @@ export function initDatabase(dbPathOverride?: string): void {
     )
   `)
   db.exec(`CREATE INDEX IF NOT EXISTS idx_agent_messages_status ON agent_messages(status, to_agent)`)
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS telegram_button_receipts (
+      agent_id TEXT NOT NULL,
+      bot_id INTEGER NOT NULL,
+      chat_id INTEGER NOT NULL,
+      question_id INTEGER NOT NULL,
+      PRIMARY KEY (agent_id, bot_id, chat_id, question_id)
+    )
+  `)
   // Composite index for thread-listing queries that filter on (from_agent, to_agent) without a status
   // predicate -- the status index above does not cover these and causes full table scans at scale.
   db.exec(`CREATE INDEX IF NOT EXISTS idx_agent_messages_thread ON agent_messages(from_agent, to_agent, created_at)`)
@@ -5336,6 +5345,21 @@ export interface AgentMessage {
   redelivered_at?: number | null
   // HMACINBOUND1125: the server's signature (src/inbound-sig.ts), null on an unsigned row.
   inbound_sig?: string | null
+}
+
+/** A callback retry must not enqueue a second answer, even across dashboard restarts. */
+export function enqueueTelegramButtonAnswer(
+  from: string, agent: string, botId: number, chatId: number, questionId: number, content: string,
+): boolean {
+  return db.transaction(() => {
+    const receipt = db.prepare(`
+      INSERT OR IGNORE INTO telegram_button_receipts (agent_id, bot_id, chat_id, question_id)
+      VALUES (?, ?, ?, ?)
+    `).run(agent, botId, chatId, questionId)
+    if (receipt.changes === 0) return false
+    createAgentMessage(from, agent, content, 'telegram reply button')
+    return true
+  })()
 }
 
 export function createAgentMessage(

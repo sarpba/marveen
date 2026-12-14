@@ -22,6 +22,10 @@ A csatorna-integráció Claude Code **plugin**-ként fut (Telegram, Slack, Disco
 
 Ha a fő ágens Mayát és elsődleges Telegram-csatornát használ, a Telegram-plugin fogadja az üzeneteket és ellenőrzi a párosítást. A dashboard a jóváhagyott szöveges üzeneteket a Marveen üzenetsorán át adja a fő ágensnek. A válasz a Telegram-plugin `reply` eszközén keresztül jut vissza a feladóhoz.
 
+Ha a helyi ágens a Marveen üzenetsorát használja, a Telegram-válaszgomb pipája azt jelzi, hogy a bővítmény mentette a választ. A dashboard a választ a kérdés hivatkozásával együtt adja át, és ugyanattól a bottól ugyanarra a kérdésre ágensenként egy választ tesz sorba. Ha a mentés sikertelen, a gomb újra megnyomható.
+
+Modellváltáskor a meglévő munkamenet Telegram-kézbesítési módja az új munkamenet indulásáig érvényes. A frissítéshez indítsd újra a helyi Telegram-ágenseket, hogy a futó munkamenet már tartalmazza a kézbesítési mód jelzőjét.
+
 ### Időkezelés
 
 A channel `ts` UTC-ben jön (Z-postfix); a megjelenítés mindig helyi időzónára (Europe/Budapest, CEST/CET) konvertálva. Bármilyen időpontos feladat első lépése a valós idő tisztázása.

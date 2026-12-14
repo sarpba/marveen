@@ -112,11 +112,13 @@ QUOTE_INSERT = (
 # renameSync, join) and the handler's own chat_id / msgId / text.
 EVID_ANCHOR = ("channel notification", re.compile(
     r"^( *)mcp\.notification\(\{\n *method: 'notifications/claude/channel',\n", re.MULTILINE))
+EVID_SENDER_FIELDS = "text, user_id: String(from.id), forwarded: !!ctx.message?.forward_origin, "
+EVID_TOPIC_FIELD = "message_thread_id: ctx.message?.is_topic_message ? ctx.message.message_thread_id : undefined, "
 EVID_INSERT = (
     "{indent}try {{ const evidFile = join(STATE_DIR, 'inbound-evidence.jsonl'); "
     "try {{ if (statSync(evidFile).size > 262144) renameSync(evidFile, evidFile + '.1') }} catch {{}}; "
     "writeFileSync(evidFile, JSON.stringify({{ chat_id, message_id: msgId != null ? String(msgId) : null, "
-    "text, user_id: String(from.id), forwarded: !!ctx.message?.forward_origin, "
+    + EVID_SENDER_FIELDS + EVID_TOPIC_FIELD +
     "at: Date.now() }}) + '\\n', {{ flag: 'a', mode: 0o600 }}) }} catch {{}} " + EVID_MARKER + "\n"
 )
 
@@ -210,6 +212,7 @@ KBD_TEXT = {
         "answered": "Erre már válaszoltál.",
         "dead": "Ez a gomb már nem él, írd be a választ.",
         "failed": "Nem sikerült rögzíteni, írd be a választ.",
+        "retry": "A válasz mentése sikertelen, próbáld újra.",
         "expired": "Ez a kérdés lejárt, írd be a választ.",
         "expired_button": "⏱ Lejárt, írd be a választ",
     },
@@ -218,6 +221,7 @@ KBD_TEXT = {
         "answered": "You already answered this.",
         "dead": "This button no longer works, type your answer.",
         "failed": "Could not record it, type your answer.",
+        "retry": "Could not save your answer. Try again.",
         "expired": "This question has expired, type your answer.",
         "expired_button": "⏱ Expired, type your answer",
     },
@@ -248,8 +252,12 @@ def _kbd_callback(max_age_hours=0, lang="hu"):
         "if (data.startsWith('kbd:')) {",
         "  const kbdMsg = ctx.callbackQuery.message",
         "  const kbdToast = (text: string) => ctx.answerCallbackQuery({ text }).catch(() => {})",
-        "  if (!kbdMsg || !ctx.from || kbdMsg.chat.type !== 'private' || kbdMsg.chat.id !== ctx.from.id "
-        "|| !loadAccess().allowFrom.includes(String(ctx.from.id))) { await kbdToast('" + t["not_allowed"] + "'); return }",
+        "  if (!kbdMsg || !ctx.from || kbdMsg.chat.type !== 'private' || kbdMsg.chat.id !== ctx.from.id) "
+        "{ await kbdToast('" + t["not_allowed"] + "'); return }",
+        "  const queued = process.env.MARVEEN_TELEGRAM_BUTTON_QUEUE === '1'",
+        "  const kbdAccess = loadAccess()",
+        "  if (!kbdAccess.allowFrom.includes(String(ctx.from.id)) || (queued && kbdAccess.dmPolicy === 'disabled')) "
+        "{ await kbdToast('" + t["not_allowed"] + "'); return }",
         "  const kbdRows = 'reply_markup' in kbdMsg ? kbdMsg.reply_markup?.inline_keyboard : undefined",
         "  const kbdButton = /^kbd:(0|[1-9]|1[01])$/.test(data) "
         "? kbdRows?.flat().find(b => 'callback_data' in b && b.callback_data === data) : undefined",
@@ -262,13 +270,51 @@ def _kbd_callback(max_age_hours=0, lang="hu"):
     ] + expiry + [
         "  if (marveenKbdAnswered.size >= 1000) marveenKbdAnswered.clear()",
         "  marveenKbdAnswered.add(kbdKey)",
+        "  if (queued) {",
+        "    try {",
+        "      const botId = ctx.me.id, chatId = kbdMsg.chat.id, questionId = kbdMsg.message_id",
+        "      if (![botId, chatId, questionId].every(n => Number.isSafeInteger(n) && n > 0) "
+        "|| typeof ctx.callbackQuery.id !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(ctx.callbackQuery.id)) "
+        "throw new Error('Invalid callback identity')",
+        "      const fs = await import('node:fs/promises')",
+        "      const dir = STATE_DIR + '/button-inbox'",
+        "      const pending = dir + '/' + botId + '-' + chatId + '-' + questionId + '.json'",
+        "      const receipt = pending + '.done'",
+        "      const completed = () => fs.readFile(receipt, 'utf8').then(JSON.parse).catch(err => { "
+        "if (err.code === 'ENOENT') return null; throw err })",
+        "      await fs.mkdir(dir, { recursive: true, mode: 0o700 })",
+        "      if (await completed()) { await kbdToast('" + t["answered"] + "'); return }",
+        "      const temp = pending + '.' + process.pid + '.' + ctx.callbackQuery.id + '.tmp'",
+        "      const file = await fs.open(temp, 'wx', 0o600)",
+        "      try {",
+        "        try {",
+        "          await file.writeFile(JSON.stringify({ kind: 'keyboard_answer', callback_id: ctx.callbackQuery.id, "
+        "bot_id: botId, chat_id: chatId, question_id: questionId, text: kbdButton.text, at: Date.now(), "
+        "thread_id: 'is_topic_message' in kbdMsg && kbdMsg.is_topic_message ? kbdMsg.message_thread_id : undefined }))",
+        "          await file.sync()",
+        "        } finally { await file.close() }",
+        "        try { await fs.link(temp, pending) } catch (err) {",
+        "          if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err",
+        "          await kbdToast('" + t["answered"] + "'); return",
+        "        }",
+        "        const directory = await fs.open(dir, 'r')",
+        "        try { await directory.sync() } finally { await directory.close() }",
+        "      } finally { await fs.unlink(temp).catch(() => {}) }",
+        "      const accepted = await completed()",
+        "      if (accepted && accepted.callback_id !== ctx.callbackQuery.id) { await kbdToast('" + t["answered"] + "'); return }",
+        "    } catch {",
+        "      marveenKbdAnswered.delete(kbdKey)",
+        "      await kbdToast('" + t["retry"] + "'); return",
+        "    }",
+        "  }",
         "  marveenKbdOpen.get(kbdMsg.chat.id + ('is_topic_message' in kbdMsg && kbdMsg.is_topic_message "
         "&& kbdMsg.message_thread_id != null ? '#' + kbdMsg.message_thread_id : ''))?.delete(kbdMsg.message_id)",
         "  try { await ctx.editMessageReplyMarkup({ reply_markup: { inline_keyboard: "
         "[[{ text: '✓ ' + kbdButton.text, callback_data: 'kbd:-' }]] } }) } "
-        "catch { marveenKbdAnswered.delete(kbdKey); await kbdToast('" + t["failed"] + "'); return }",
+        "catch { if (!queued) { "
+        "marveenKbdAnswered.delete(kbdKey); await kbdToast('" + t["failed"] + "'); return } }",
         "  await kbdToast('✓ ' + kbdButton.text)",
-        "  await handleInbound(ctx, kbdButton.text, undefined)",
+        "  if (!queued) await handleInbound(ctx, kbdButton.text, undefined)",
         "  return",
         "}",
     ]))
@@ -858,10 +904,14 @@ def patch_text(text, topics=False, buttons=True, lang="hu", max_age_hours=0, rea
     results = []
     for patch in PATCHES:
         if patch["name"] == "evid":
-            # Installations already carry the original evidence line. Extend it in place.
-            old = "text, at: Date.now() }"
-            new = "text, user_id: String(from.id), forwarded: !!ctx.message?.forward_origin, at: Date.now() }"
-            updated = "".join(line.replace(old, new) if EVID_MARKER in line else line for line in text.splitlines(keepends=True))
+            # Upgrade both previously shipped evidence formats in place.
+            ending = "at: Date.now() }"
+            new = EVID_SENDER_FIELDS + EVID_TOPIC_FIELD + ending
+            updated = "".join(
+                line.replace("text, " + ending, new).replace(EVID_SENDER_FIELDS + ending, new)
+                if EVID_MARKER in line else line
+                for line in text.splitlines(keepends=True)
+            )
             if updated != text:
                 text = updated
                 results.append((patch, "patched"))

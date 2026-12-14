@@ -496,6 +496,7 @@ export function buildHandoffContent(ev: {
   const voiceFileId = voiceMeta?.file_id ?? ''
   const thread = ev.meta?.message_thread_id
   const threadId = topics && Number.isSafeInteger(thread) && (thread as number) > 0 ? thread as number : null
+  const questionId = ev.meta?.reply_to_message_id
   const attrs = [
     `source="telegram"`,
     ev.chat_id != null ? `chat_id="${ev.chat_id}"` : '',
@@ -505,6 +506,8 @@ export function buildHandoffContent(ev: {
     ev.meta?.forwarded === true ? 'forwarded="1"' : '',
     ts ? `ts="${ts}"` : '',
     threadId != null ? `message_thread_id="${threadId}"` : '',
+    typeof questionId === 'number' && Number.isSafeInteger(questionId) && questionId > 0
+      ? `reply_to_message_id="${questionId}"` : '',
     ev.kind !== 'message' ? `kind="${ev.kind}"` : '',
     voiceFileId ? `attachment_kind="voice"` : '',
     voiceFileId ? `attachment_file_id="${voiceFileId}"` : '',
