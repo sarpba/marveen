@@ -1,3 +1,4 @@
+import { checkLocalFallback, configureLocalFallback, forgetLocalFallback, localFallbackStatus } from '../local-fallback.js'
 import { localModelBaseUrl, mayaEnabled, mayaModel, mayaModelChoice, strataModel, strataModelChoice } from '../../../scripts/lib/maya.mjs'
 import { listLocalModels } from '../local-model-catalog.js'
 import { readPlanTokenStatus, type PlanTokenLaunchStatus } from '../plan-token-launch.js'
@@ -2667,6 +2668,27 @@ export async function tryHandleAgents(ctx: RouteContext, webDir: string): Promis
     return true
   }
 
+  const localFallback = /^\/api\/agents\/([^/]+)\/local-fallback$/.exec(path)
+  if (localFallback && method === 'PUT') {
+    if (!mayActAsOwner(ctx.auth, req)) {
+      refuseOwner(res, 'Changing local fallback requires the dashboard owner session.')
+      return true
+    }
+    const name = decodeURIComponent(localFallback[1])
+    if (!isKnownAgent(name)) { json(res, { error: 'Agent not found' }, 404); return true }
+    const raw = await readBodyOrRefuse(req, res)
+    if (!raw) return true
+    let action: unknown
+    try { action = JSON.parse(raw.toString()).action } catch { /* refused below */ }
+    if (action !== 'enable' && action !== 'disable' && action !== 'restore') {
+      json(res, { error: 'Unknown local fallback action.' }, 400)
+      return true
+    }
+    const ok = action === 'restore' ? await checkLocalFallback(name, true) : configureLocalFallback(name, action === 'enable')
+    json(res, localFallbackStatus(name), ok ? 200 : 409)
+    return true
+  }
+
   const modelSwitchMatch = path.match(/^\/api\/agents\/([^/]+)\/model-switch$/)
   if (modelSwitchMatch && method === 'GET') {
     const name = decodeURIComponent(modelSwitchMatch[1])
@@ -2676,7 +2698,7 @@ export async function tryHandleAgents(ctx: RouteContext, webDir: string): Promis
       return true
     }
     const snapshot = await readModelSwitchSnapshot(name, url.searchParams.get('performance') !== 'poll')
-    json(res, { state: snapshot?.state ?? null, performance: await readAgentModelPerformance(name, snapshot) })
+    json(res, { state: snapshot?.state ?? null, fallback: localFallbackStatus(name), performance: await readAgentModelPerformance(name, snapshot) })
     return true
   }
 
@@ -3141,6 +3163,7 @@ export async function tryHandleAgents(ctx: RouteContext, webDir: string): Promis
         : await refuseIfCliCannotLaunch(explicit ? resolveModelId(explicit.model) : data.model)
       if (cliGate) { json(res, cliGate, 422); return true }
       writeAgentModel(name, data.model, data.customProvider, nextEngineConfig.engine)
+      forgetLocalFallback(name)
     }
     // Card c755f4b2 Block B: optional generic capability tier. An unknown id
     // is a 400, never a persisted value -- storing one would leave the UI
@@ -3243,6 +3266,7 @@ export async function tryHandleAgents(ctx: RouteContext, webDir: string): Promis
     // session, producing precisely the orphan-ghost this handler exists to
     // prevent. Clearing intent up front makes the agent invisible to the
     // reconciler for the whole teardown.
+    forgetLocalFallback(name)
     removeDesiredAgent(name)
     // Stop the running tmux session BEFORE removing the dir. Otherwise the
     // orphaned session survives the delete, rewrites a minimal .claude-config

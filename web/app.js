@@ -6916,7 +6916,52 @@ document.getElementById('agentModelCapacityTasks').addEventListener('click', asy
   }
 })
 
+let localFallbackSaving = false
+
+function renderLocalFallback(reading) {
+  const panel = document.getElementById('agentLocalFallback')
+  const fallback = reading?.fallback
+  panel.hidden = !fallback || (!fallback.enabled && !fallback.backup && reading.state?.saved?.provider !== 'maya')
+  if (panel.hidden) return
+  const toggle = document.getElementById('agentLocalFallbackEnabled')
+  const restore = document.getElementById('agentLocalFallbackRestore')
+  toggle.checked = fallback.enabled
+  toggle.disabled = restore.disabled = localFallbackSaving
+  restore.hidden = !fallback.backup || fallback.reason === 'changed'
+  const status = t('agents.local_fallback.' + fallback.reason)
+  document.getElementById('agentLocalFallbackStatus').textContent = fallback.backup && fallback.reason === 'disabled'
+    ? t('agents.local_fallback.paused') : status
+  const event = fallback.change
+  document.getElementById('agentLocalFallbackChange').textContent = event
+    ? new Date(event.at).toLocaleString(document.documentElement.lang || undefined) + ' · ' + t('agents.local_fallback.' + event.reason)
+    : ''
+}
+
+async function saveLocalFallback(action) {
+  const name = currentAgent?.name
+  if (!name || localFallbackSaving) return
+  localFallbackSaving = true
+  document.getElementById('agentLocalFallbackEnabled').disabled = true
+  document.getElementById('agentLocalFallbackRestore').disabled = true
+  try {
+    const res = await fetch('/api/agents/' + encodeURIComponent(name) + '/local-fallback', {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action }),
+    })
+    if (!res.ok) showToast(t(res.status === 403 ? 'agents.local_fallback.owner' : action === 'restore' ? 'agents.local_fallback.refused' : 'agents.local_fallback.invalid'))
+  } catch { showToast(t('common.error')) }
+  finally {
+    localFallbackSaving = false
+    if (currentAgent) refreshModelSwitchState(currentAgent.name)
+  }
+}
+
+document.getElementById('agentLocalFallbackEnabled').addEventListener('change', event => {
+  void saveLocalFallback(event.target.checked ? 'enable' : 'disable')
+})
+document.getElementById('agentLocalFallbackRestore').addEventListener('click', () => { void saveLocalFallback('restore') })
+
 function renderModelPerformance(reading) {
+  renderLocalFallback(reading)
   lastModelPerformance = reading
   renderModelCapacity(reading?.performance?.capacity)
   const panel = document.getElementById('agentModelPerformance')

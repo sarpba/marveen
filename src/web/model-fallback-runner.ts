@@ -1,3 +1,4 @@
+import { checkLocalFallback } from './local-fallback.js'
 import { join } from 'node:path'
 import { readFileSync, statSync } from 'node:fs'
 import { logger } from '../logger.js'
@@ -218,6 +219,9 @@ export function startModelFallbackRunner(): NodeJS.Timeout {
     }
     tickRunning = true
     try {
+      // Local checks are independent of the subscription quota switch.
+      const agents = listAgentNames()
+      for (const name of new Set([MAIN_AGENT_ID, ...agents])) await checkLocalFallback(name)
       const cfg = readModelFallbackConfig()
       if (!cfg.enabled) {
         if (downgradedAt.size > 0) downgradedAt.clear() // re-seed cleanly if re-enabled
@@ -227,7 +231,7 @@ export function startModelFallbackRunner(): NodeJS.Timeout {
       const revertAfterMs = cfg.revertAfterMinutes * 60_000
       try { await checkAgent(MAIN_AGENT_ID, now, revertAfterMs, cfg.chain) }
       catch (err) { logger.debug({ err }, 'model-fallback: main check error') }
-      for (const name of listAgentNames()) {
+      for (const name of agents) {
         try { await checkAgent(name, now, revertAfterMs, cfg.chain) }
         catch (err) { logger.debug({ err, agent: name }, 'model-fallback: agent check error') }
       }

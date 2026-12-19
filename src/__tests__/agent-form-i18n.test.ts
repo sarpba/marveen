@@ -150,7 +150,7 @@ describe('the server-labelled model options', () => {
   })
 
   it('both option loops use it', () => {
-    const fn = slice('async function loadAvailableModels() {', '\n}\n')
+    const fn = slice('async function loadAvailableModels(refresh = false) {', '\n}\n')
     expect(fn.match(/setServerModelLabel\(opt, m\)/g)).toHaveLength(2)
     expect(fn).not.toContain('opt.textContent = m.label')
   })

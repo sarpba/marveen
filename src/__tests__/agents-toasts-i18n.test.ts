@@ -125,13 +125,19 @@ describe('the Agents page toasts come from the language files', () => {
         if (init?.method === 'POST' && url === '/api/agents') posts.push(JSON.parse(init.body!).name)
         return fetchImpl(url, init)
       }
+      const picker = (name: string) => {
+        const start = APP.indexOf('function ' + name + '(')
+        return APP.slice(start, APP.indexOf('\n}', start) + 2)
+      }
       const w = new Function(
         'agentName', 'agentDesc', 'agentModel', 'document', 'fetch', 't', 'showToast', 'updateWizardUI',
         'renderWizardPendingBanner', 'setTimeout', 'FormData', 'selectedAvatarFile', 'selectedAvatar',
-        `let wizardStep = 1, wizardCreatedName = '', wizardTextsLoaded = false, wizardPersonalityPending = null, generatedClaudeMd = '', generatedSoulMd = ''
+        `${picker('providerForModelOption')}
+        ${picker('readModelPickerChoice')}
+        let wizardStep = 1, wizardCreatedName = '', wizardTextsLoaded = false, wizardPersonalityPending = null, generatedClaudeMd = '', generatedSoulMd = ''
         return { next: ${WIZARD_NEXT}, back() { wizardStep = 1 }, state: () => ({ wizardStep, wizardCreatedName }) }`,
       )(
-        el('agentName'), el('agentDesc'), { value: 'inherit' }, { getElementById: el }, f, makeT('en'),
+        el('agentName'), el('agentDesc'), { value: 'inherit', selectedOptions: [] }, { getElementById: el }, f, makeT('en'),
         (m: string) => { toasts.push(m) }, () => {}, () => {}, (fn: () => void) => fn(), class {}, null, null,
       ) as { next(): Promise<void>; back(): void; state(): { wizardStep: number; wizardCreatedName: string } }
       el('agentName').value = 'anna'

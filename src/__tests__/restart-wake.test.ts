@@ -499,7 +499,7 @@ describe('wiring: the fresh main wake is owed by the two manual restart routes o
     const hard = body.indexOf('hardRestartMarveenChannels()')
     const failed = body.indexOf("if (!result.ok) { json(res, { error: result.error || 'Restart failed' }, 500); return true }")
     const wake = body.indexOf(CALL)
-    const ok = body.indexOf('json(res, { ok: true })')
+    const ok = body.indexOf('json(res, { ok: true, modelVerification:')
     expect(hard).toBeGreaterThan(-1)
     expect(failed).toBeGreaterThan(hard)
     expect(wake).toBeGreaterThan(failed)

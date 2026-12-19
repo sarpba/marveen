@@ -203,3 +203,32 @@ export function decideModelAction(f: ModelFallbackFacts): ModelAction {
   }
   return { kind: 'none' }
 }
+
+// A missing model, quota response or slow single-slot server is inconclusive.
+// Only transport failures and unavailable gateways count towards failover.
+export type LocalHealth = 'up' | 'down' | 'unknown'
+export type LocalSamples = { at?: number; failures?: number; healthySince?: number }
+type LocalInput = {
+  enabled: boolean; backup: boolean; now: number; maya: LocalHealth; strata: LocalHealth; idle: boolean
+}
+
+export function decideLocalFallback(input: LocalInput, previous: LocalSamples = {}) {
+  const { enabled, backup, now, maya, strata, idle } = input
+  const samples: LocalSamples = {}
+  const wait = (reason: 'disabled' | 'monitoring' | 'unavailable' | 'busy' | 'recovering' | 'backup' | 'unknown') =>
+    ({ action: 'none' as const, reason, samples })
+  if (!enabled) return wait('disabled')
+  const continuous = previous.at !== undefined && now >= previous.at && now - previous.at <= 90000
+  samples.at = now
+  if (backup) {
+    if (maya !== 'up') return wait(strata === 'up' ? 'backup' : 'unavailable')
+    samples.healthySince = continuous ? previous.healthySince ?? now : now
+    if (now - samples.healthySince < 300000) return wait(strata === 'up' ? 'recovering' : 'unavailable')
+    return idle ? { action: 'restore', reason: 'recovered', samples } as const : wait('busy')
+  }
+  if (maya === 'unknown') return wait('unknown')
+  samples.failures = maya === 'down' ? Math.min(3, (continuous ? previous.failures ?? 0 : 0) + 1) : 0
+  if (samples.failures < 3) return wait('monitoring')
+  if (strata !== 'up') return wait('unavailable')
+  return idle ? { action: 'switch', reason: 'outage', samples } as const : wait('busy')
+}

@@ -1,3 +1,4 @@
+import { forgetLocalFallback } from '../local-fallback.js'
 import { mainLocalModelMenu, writeMainLocalModelChoice } from '../main-local-model.js'
 import { validMainModelChoice } from '../../../scripts/lib/maya.mjs'
 import { listLocalModels } from '../local-model-catalog.js'
@@ -89,6 +90,7 @@ export async function tryHandleMarveen(ctx: RouteContext, webDir: string): Promi
     }
     if (await warnForMainLocalModel(ctx, choice)) return true
     writeMainLocalModelChoice(choice)
+    forgetLocalFallback(MAIN_AGENT_ID)
     json(res, mainLocalModelMenu())
     return true
   }

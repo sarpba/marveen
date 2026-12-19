@@ -2958,6 +2958,13 @@
             <div><span data-i18n="agents.model_switch.running">Futó modell</span> <strong id="agentModelRunning"></strong></div>
             <small id="agentModelSwitchMessage"></small>
           </div>
+          <div class="form-group" id="agentLocalFallback" hidden>
+            <label><input type="checkbox" id="agentLocalFallbackEnabled"> <span data-i18n="agents.local_fallback.title">Automatikus váltás Maya → Strata</span></label>
+            <small data-i18n="agents.local_fallback.hint">Három sikertelen ellenőrzés után, szabad munkamenetben vált. Öt perc stabil működés után visszatér a Mayára.</small>
+            <div role="status" id="agentLocalFallbackStatus"></div>
+            <small id="agentLocalFallbackChange"></small>
+            <button type="button" class="btn-secondary btn-compact" id="agentLocalFallbackRestore" hidden data-i18n="agents.local_fallback.restore">Visszatérés a Mayára</button>
+          </div>
           <div class="form-group" id="autoRestartGroup">
             <label data-i18n="agents.settings.auto_restart_label">Automatikus újraindítás</label>
             <p style="margin:4px 0 10px;font-size:12.5px;line-height:1.5;color:var(--text-muted)" data-i18n="agents.settings.auto_restart_desc">

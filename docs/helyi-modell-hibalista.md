@@ -17,7 +17,7 @@ A nyolc eltérést négy lépésben javítottuk. Minden lépés után újraindul
 | 3 | 4, 8 | A kliens által megszakított 128 és 256 KiB-os kérés eltűnt a sorból, a tesztvégpont egyik kérést sem kapta meg. A végigvitt 260 000 bájt sértetlenül megérkezett. A várakozó kérések közös pufferének határa 128 MiB, túllépéskor HTTP 429 a válasz. A végpontok között a régebbi indítható kérés kap elsőbbséget. |
 | 4 | 6, 3 | A nyitott panel 15 másodpercenként ellenőrzi a mentett és a futó modellt, váltás közben két másodpercenként. Jelzi, ha a Strata alapmodellje hiányzik a lekért modelllistából. |
 
-A célzott ellenőrzés 54 fájlban 812 sikeres tesztet adott. A panel és a HTML-kezelés külön futtatott 980 tesztje is sikerült, ebből kettő szerepel a célzott futásban is. A panel állapotváltását szimulált felületen vizsgáltuk. A TypeScript-fordítás és a JavaScript-szintaxisellenőrzés sikerült. Az éles API szerint a Strata alapmodellje szerepel a 8078-as végpont listájában, a 8080-as Maya aktív maradt, mindkét sor üres volt. Az F4 automatikus tartalékmodell továbbra is tervezett fejlesztés.
+A célzott ellenőrzés 54 fájlban 812 sikeres tesztet adott. A panel és a HTML-kezelés külön futtatott 980 tesztje is sikerült, ebből kettő szerepel a célzott futásban is. A panel állapotváltását szimulált felületen vizsgáltuk. A TypeScript-fordítás és a JavaScript-szintaxisellenőrzés sikerült. Az éles API szerint a Strata alapmodellje szerepel a 8078-as végpont listájában, a 8080-as Maya aktív maradt, mindkét sor üres volt. A javításokat követően az [F4 helyi tartalékmodell](javitasi-es-fejlesztesi-terv.md#f4--automatikus-váltás-engedélyezett-helyi-tartalékmodellre) is elkészült. Az automatikus váltás ágensenként külön kapcsolható be.
 
 ## A terv teljesülése a javítások előtt
 
