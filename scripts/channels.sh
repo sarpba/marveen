@@ -720,6 +720,10 @@ fi
 # shellcheck disable=SC2086 # word-split on purpose: space-separated plugin ids
 EXTRA_SETTINGS_FLAG="$(main_extra_settings_flag "$INSTALL_DIR" "$PLUGIN_ID" $CHANNEL_PLUGINS_EXTRA)"
 EXTRA_SETTINGS_FLAG="${EXTRA_SETTINGS_FLAG}$(main_disallowed_tools_flag "$INSTALL_DIR")"
+if [ -f "$INSTALL_DIR/store/local-team.json" ]; then
+  TEAM_FLAGS="$(node "$INSTALL_DIR/scripts/lib/local-team.mjs" "${MAIN_AGENT_ID:-marveen}")" || exit 1
+  EXTRA_SETTINGS_FLAG="${EXTRA_SETTINGS_FLAG}${TEAM_FLAGS}"
+fi
 
 # ROOT-CAUSE NOTE (kali-linux WSL, claude-code 2.1.152, 2026-05-27):
 # Inbound MCP notifications from the `--channels` plugin go through a SECOND

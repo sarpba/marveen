@@ -188,6 +188,10 @@ fi
 # shellcheck disable=SC2086 # word-split on purpose: space-separated plugin ids
 EXTRA_SETTINGS_FLAG="$(main_extra_settings_flag "$INSTALL_DIR" "$PRIMARY_PLUGIN_ID" $CHANNEL_PLUGINS_EXTRA)"
 EXTRA_SETTINGS_FLAG="${EXTRA_SETTINGS_FLAG}$(main_disallowed_tools_flag "$INSTALL_DIR")"
+if [ -f "$INSTALL_DIR/store/local-team.json" ]; then
+  TEAM_FLAGS="$(node "$INSTALL_DIR/scripts/lib/local-team.mjs" "${MAIN_AGENT_ID:-marveen}")" || exit 1
+  EXTRA_SETTINGS_FLAG="${EXTRA_SETTINGS_FLAG}${TEAM_FLAGS}"
+fi
 
 # NB: use TMUX_BIN, not TMUX -- the latter is tmux's own env var (socket,pid,
 # session); assigning the binary path to it corrupts server-socket detection.

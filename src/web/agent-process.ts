@@ -1,3 +1,4 @@
+import { teamFlags } from '../../scripts/lib/local-team.mjs'
 import { isKnownMayaModel, localModelShellEnv, mayaEnabled, resolveLocalModelChoice } from '../../scripts/lib/maya.mjs'
 import { CHANNEL_TOKEN_UNSET, codexRelayDir } from './agent-engine.js'
 import { existsSync, readFileSync, mkdirSync, writeFileSync, readdirSync, lstatSync, symlinkSync, rmSync, realpathSync, renameSync, statSync, chmodSync, mkdtempSync, unlinkSync, readlinkSync, openSync, fstatSync, readSync, closeSync, fchmodSync, constants, constants as fsConstants } from 'node:fs'
@@ -3993,7 +3994,7 @@ export async function startAgentProcess(name: string, opts: StartOpts = {}): Pro
       ? 'export MARVEEN_TELEGRAM_BUTTON_QUEUE=1 && '
       : 'unset MARVEEN_TELEGRAM_BUTTON_QUEUE && '
     const launchedModelEnv = `export MARVEEN_LAUNCHED_MODEL=${shSingleQuote(model)} && `
-    const buildLaunchCmd = (launchCwd: string) => `${umaskPrefix}export PATH="${venvPathPrefix}/opt/homebrew/bin:$HOME/.bun/bin:/usr/local/bin:/usr/bin:/bin:$PATH" && ${unsetTokens} && ${stateFence}${autoUpdaterEnv}${byoUnsetEnv}${promptSuggestionEnv}${mcpEnv}${channelSetup}${apiKeyEnv}${claudeConfigEnv}${helperTokenEnvPiece}${agentEgressEnv}${oauthTokenEnv}${providerEnv}${telegramButtonEnv}${stateObserverEnv}${codeModeEnv}${launchedModelEnv}cd "${launchCwd}" && ${claudeBin()} ${continueFlag}${skipFlag}${modelFlag}${disallowedToolsFlag()} ${channelFlag}${worksourceFlags}${bashSandboxFlag}`.trimEnd()
+    const buildLaunchCmd = (launchCwd: string) => `${umaskPrefix}export PATH="${venvPathPrefix}/opt/homebrew/bin:$HOME/.bun/bin:/usr/local/bin:/usr/bin:/bin:$PATH" && ${unsetTokens} && ${stateFence}${autoUpdaterEnv}${byoUnsetEnv}${promptSuggestionEnv}${mcpEnv}${channelSetup}${apiKeyEnv}${claudeConfigEnv}${helperTokenEnvPiece}${agentEgressEnv}${oauthTokenEnv}${providerEnv}${telegramButtonEnv}${stateObserverEnv}${codeModeEnv}${launchedModelEnv}cd "${launchCwd}" && ${claudeBin()} ${continueFlag}${skipFlag}${modelFlag}${disallowedToolsFlag()}${teamFlags(name)} ${channelFlag}${worksourceFlags}${bashSandboxFlag}`.trimEnd()
     // The agent's own target: for a per-user agent this is what makes the whole
     // session (and every process inside it) belong to that uid. Passing null here
     // silently started it as the router's user -- measured 2026-08-19: the start

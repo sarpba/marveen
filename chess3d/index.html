@@ -1,0 +1,1463 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>3D Sakk</title>
+<style>
+  :root{
+    --bg:#1c1a17; --panel:#262320; --panel2:#322e29; --text:#e8e2d6;
+    --muted:#a89f8d; --accent:#c9a24a; --accent2:#7fae5e; --danger:#c0564a;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;height:100%;background:var(--bg);color:var(--text);
+    font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;}
+  #app{display:flex;flex-direction:row;height:100%;width:100%;overflow:hidden;}
+  #stage{position:relative;flex:1 1 auto;min-width:0;min-height:0;background:#141210;}
+  #gl{display:block;width:100%;height:100%;touch-action:none;cursor:grab;}
+  #gl:active{cursor:grabbing;}
+  #hint{position:absolute;left:10px;bottom:8px;font-size:12px;color:var(--muted);
+    pointer-events:none;text-shadow:0 1px 2px #000;max-width:90%;}
+  #panel{flex:0 0 300px;max-width:300px;background:var(--panel);display:flex;
+    flex-direction:column;border-left:1px solid #000;overflow:hidden;}
+  #panel h1{font-size:18px;margin:0;padding:14px 16px 4px;letter-spacing:.5px;}
+  #panel h1 span{color:var(--accent);}
+  #status{margin:8px 12px;padding:10px 12px;background:var(--panel2);border-radius:8px;
+    font-size:15px;min-height:46px;display:flex;align-items:center;border-left:4px solid var(--accent);}
+  #status.check{border-left-color:var(--danger);}
+  #status.over{border-left-color:var(--accent2);}
+  .controls{padding:4px 12px;display:flex;flex-direction:column;gap:8px;}
+  .row{display:flex;gap:8px;}
+  .row>*{flex:1;}
+  button,select{background:var(--panel2);color:var(--text);border:1px solid #4a443c;
+    border-radius:6px;padding:8px 10px;font-size:14px;cursor:pointer;font-family:inherit;}
+  button:hover{background:#3d3831;}
+  button.primary{background:var(--accent);color:#241d0c;border-color:var(--accent);font-weight:600;}
+  button.primary:hover{background:#d8b25c;}
+  label{font-size:12px;color:var(--muted);display:block;margin-bottom:2px;}
+  #movesLabel{padding:8px 14px 2px;font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:1px;}
+  #moves{flex:1 1 auto;margin:0 12px 12px;padding:8px;background:var(--panel2);border-radius:8px;
+    overflow-y:auto;font-size:14px;line-height:1.5;min-height:80px;}
+  #moves .mrow{display:flex;gap:8px;padding:1px 4px;border-radius:4px;}
+  #moves .mrow:nth-child(odd){background:rgba(255,255,255,.03);}
+  #moves .num{color:var(--muted);width:26px;flex:0 0 26px;}
+  #moves .w{flex:1;} #moves .b{flex:1;color:var(--muted);}
+  #promo{position:fixed;inset:0;background:rgba(0,0,0,.6);display:none;
+    align-items:center;justify-content:center;z-index:50;}
+  #promo.show{display:flex;}
+  #promoBox{background:var(--panel);border:1px solid #4a443c;border-radius:12px;padding:18px 20px;
+    text-align:center;max-width:320px;}
+  #promoBox h2{margin:0 0 12px;font-size:17px;}
+  #promoBtns{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;}
+  #promoBtns button{width:64px;height:64px;font-size:34px;line-height:1;padding:0;}
+  #promoCancel{margin-top:12px;}
+  #err{position:fixed;inset:0;display:none;align-items:center;justify-content:center;
+    background:var(--bg);color:var(--danger);font-size:16px;padding:24px;text-align:center;z-index:60;}
+  @media (max-width:680px){
+    #app{flex-direction:column;}
+    #panel{flex:0 0 auto;max-width:none;max-height:46%;border-left:none;border-top:1px solid #000;}
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="stage">
+    <canvas id="gl"></canvas>
+    <div id="hint">Húzás: forgatás &nbsp;|&nbsp; görgő/csipetés: zoom &nbsp;|&nbsp; kattintás: figura kijelölése és lépés</div>
+  </div>
+  <div id="panel">
+    <h1>3D <span>Sakk</span></h1>
+    <div id="status">Fehér lép.</div>
+    <div class="controls">
+      <div class="row">
+        <button id="btnNew" class="primary">Új játék</button>
+        <button id="btnUndo">Visszavonás</button>
+      </div>
+      <div class="row">
+        <button id="btnMode">Mód: Ember-ember</button>
+      </div>
+      <div class="row">
+        <div>
+          <label for="selDepth">Gép erőssége</label>
+          <select id="selDepth">
+            <option value="2">Könnyű (2)</option>
+            <option value="3" selected>Közepes (3)</option>
+            <option value="4">Nehéz (4)</option>
+          </select>
+        </div>
+      </div>
+    </div>
+    <div id="movesLabel">Lépéstörténet</div>
+    <div id="moves"></div>
+  </div>
+</div>
+<div id="promo">
+  <div id="promoBox">
+    <h2>Válassz: mire cseréljen a gyalog?</h2>
+    <div id="promoBtns">
+      <button data-p="5" title="Királynő">&#9819;</button>
+      <button data-p="4" title="Bástya">&#9820;</button>
+      <button data-p="3" title="Futó">&#9821;</button>
+      <button data-p="2" title="Huszár">&#9822;</button>
+    </div>
+    <button id="promoCancel">Mégse</button>
+  </div>
+</div>
+<div id="err"></div>
+<script>// ===== SAKK JÁTÉKMAG (tisztá logika, DOM nélkül) =====
+// Tábla: 64 mező, index = r*8 + c. r=0 -> 1. sor (fehér bázis), r=7 -> 8. sor.
+// c=0 -> a oszlop, c=7 -> h oszlop. Fehér növekvő r felé lép.
+// figura kódok: 0 üres; gyalog=1,huszár=2,futó=3,bástya=4,királynő=5,király=6.
+// Fehér = pozitív, fekete = negatív.
+var ChessEngine = (function () {
+  'use strict';
+
+  var PAWN = 1, KNIGHT = 2, BISHOP = 3, ROOK = 4, QUEEN = 5, KING = 6;
+
+  // Sáncolás jogok bitek
+  var WK = 1, WQ = 2, BK = 4, BQ = 8;
+
+  // Lépés jelzők
+  var F_NORMAL = 0, F_DOUBLE = 1, F_EP = 2, F_CASTLE_K = 3, F_CASTLE_Q = 4, F_PROMO = 8;
+
+  var KNIGHT_OFF = [[1, 2], [2, 1], [-1, 2], [-2, 1], [1, -2], [2, -1], [-1, -2], [-2, -1]];
+  var KING_OFF = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
+  var BISHOP_DIR = [[1, 1], [1, -1], [-1, 1], [-1, -1]];
+  var ROOK_DIR = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+  var QUEEN_DIR = BISHOP_DIR.concat(ROOK_DIR);
+
+  function sq(r, c) { return r * 8 + c; }
+  function onBoard(r, c) { return r >= 0 && r < 8 && c >= 0 && c < 8; }
+  function colorOf(p) { return p > 0 ? 0 : (p < 0 ? 1 : -1); } // 0 fehér, 1 fekete
+  function typeOf(p) { return p < 0 ? -p : p; }
+
+  function newState() {
+    var b = new Int8Array(64);
+    // Fekete bázis (r=7)
+    b[sq(7, 0)] = -ROOK; b[sq(7, 1)] = -KNIGHT; b[sq(7, 2)] = -BISHOP; b[sq(7, 3)] = -QUEEN;
+    b[sq(7, 4)] = -KING; b[sq(7, 5)] = -BISHOP; b[sq(7, 6)] = -KNIGHT; b[sq(7, 7)] = -ROOK;
+    for (var c = 0; c < 8; c++) b[sq(6, c)] = -PAWN;
+    // Fehér bázis (r=0)
+    b[sq(0, 0)] = ROOK; b[sq(0, 1)] = KNIGHT; b[sq(0, 2)] = BISHOP; b[sq(0, 3)] = QUEEN;
+    b[sq(0, 4)] = KING; b[sq(0, 5)] = BISHOP; b[sq(0, 6)] = KNIGHT; b[sq(0, 7)] = ROOK;
+    for (var c2 = 0; c2 < 8; c2++) b[sq(1, c2)] = PAWN;
+    return {
+      board: b,
+      turn: 0, // fehér lép
+      castling: WK | WQ | BK | BQ,
+      ep: -1, // en-passant célnégyzet, vagy -1
+      halfmove: 0,
+      fullmove: 1
+    };
+  }
+
+  // FEN feloldása (tábla + lépő + sáncjog + en passant). State vagy null.
+  function fromFEN(fen) {
+    var parts = fen.trim().split(/\s+/);
+    var b = new Int8Array(64);
+    var rows = parts[0].split('/');
+    if (rows.length !== 8) return null;
+    // A FEN elöl a 8. sor -> nálunk r=7
+    for (var i = 0; i < 8; i++) {
+      var r = 7 - i;
+      var c = 0;
+      var row = rows[i];
+      for (var j = 0; j < row.length; j++) {
+        var ch = row[j];
+        if (ch >= '1' && ch <= '8') { c += parseInt(ch, 10); }
+        else {
+          var t = 0;
+          switch (ch.toLowerCase()) {
+            case 'p': t = PAWN; break; case 'n': t = KNIGHT; break;
+            case 'b': t = BISHOP; break; case 'r': t = ROOK; break;
+            case 'q': t = QUEEN; break; case 'k': t = KING; break;
+            default: c++; continue;
+          }
+          b[sq(r, c)] = (ch === ch.toLowerCase()) ? -t : t;
+          c++;
+        }
+      }
+    }
+    var turn = (parts[1] === 'b') ? 1 : 0;
+    var castling = 0;
+    var cs = parts[2] || '-';
+    if (cs.indexOf('K') >= 0) castling |= WK;
+    if (cs.indexOf('Q') >= 0) castling |= WQ;
+    if (cs.indexOf('k') >= 0) castling |= BK;
+    if (cs.indexOf('q') >= 0) castling |= BQ;
+    var ep = -1;
+    var eps = parts[3] || '-';
+    if (eps && eps !== '-') {
+      var fc = eps.charCodeAt(0) - 97;
+      var fr = parseInt(eps[1], 10) - 1;
+      ep = sq(fr, fc);
+    }
+    var halfmove = parts[4] ? parseInt(parts[4], 10) : 0;
+    var fullmove = parts[5] ? parseInt(parts[5], 10) : 1;
+    return { board: b, turn: turn, castling: castling, ep: ep, halfmove: halfmove, fullmove: fullmove };
+  }
+
+  function findKing(board, color) {
+    var k = color === 0 ? KING : -KING;
+    for (var i = 0; i < 64; i++) if (board[i] === k) return i;
+    return -1;
+  }
+
+  // Meg van-e támadva a `s` négyzet? `by` fél (0 fehér, 1 fekete) által?
+  function isAttacked(board, s, by) {
+    var r = s >> 3, c = s & 7;
+    // Gyalog támadások: fehér gyalog +felé támad, tehát s-től r-1-ből támadhatja.
+    var pr = (by === 0) ? r - 1 : r + 1;
+    if (onBoard(pr, c - 1) && board[sq(pr, c - 1)] === (by === 0 ? PAWN : -PAWN)) return true;
+    if (onBoard(pr, c + 1) && board[sq(pr, c + 1)] === (by === 0 ? PAWN : -PAWN)) return true;
+    // Huszár
+    var kp = (by === 0) ? KNIGHT : -KNIGHT;
+    for (var n = 0; n < 8; n++) {
+      var rr = r + KNIGHT_OFF[n][0], cc = c + KNIGHT_OFF[n][1];
+      if (onBoard(rr, cc) && board[sq(rr, cc)] === kp) return true;
+    }
+    // Király szomszédság
+    var kg = (by === 0) ? KING : -KING;
+    for (var k = 0; k < 8; k++) {
+      var kr = r + KING_OFF[k][0], kc = c + KING_OFF[k][1];
+      if (onBoard(kr, kc) && board[sq(kr, kc)] === kg) return true;
+    }
+    // Csúszók: futó/királynő átlós
+    var bq = (by === 0) ? BISHOP : -BISHOP;
+    var qq = (by === 0) ? QUEEN : -QUEEN;
+    for (var d = 0; d < 4; d++) {
+      var dr = r, dc = c;
+      while (true) {
+        dr += BISHOP_DIR[d][0]; dc += BISHOP_DIR[d][1];
+        if (!onBoard(dr, dc)) break;
+        var p = board[sq(dr, dc)];
+        if (p !== 0) { if (p === bq || p === qq) return true; break; }
+      }
+    }
+    // Csúszók: bástya/királynő egyenesen
+    var rq = (by === 0) ? ROOK : -ROOK;
+    for (var d2 = 0; d2 < 4; d2++) {
+      var dr2 = r, dc2 = c;
+      while (true) {
+        dr2 += ROOK_DIR[d2][0]; dc2 += ROOK_DIR[d2][1];
+        if (!onBoard(dr2, dc2)) break;
+        var p2 = board[sq(dr2, dc2)];
+        if (p2 !== 0) { if (p2 === rq || p2 === qq) return true; break; }
+      }
+    }
+    return false;
+  }
+
+  function inCheck(state, color) {
+    var k = findKing(state.board, color);
+    if (k < 0) return false;
+    return isAttacked(state.board, k, 1 - color);
+  }
+
+  // Pseudolegális lépések generálása a `state.turn` (vagy megadott) félnek.
+  function genPseudo(state, color) {
+    var moves = [];
+    var b = state.board;
+    for (var i = 0; i < 64; i++) {
+      var p = b[i];
+      if (p === 0 || colorOf(p) !== color) continue;
+      var t = typeOf(p);
+      var r = i >> 3, c = i & 7;
+      if (t === PAWN) {
+        var dir = (color === 0) ? 1 : -1;
+        var startR = (color === 0) ? 1 : 6;
+        var promoR = (color === 0) ? 7 : 0;
+        // egy lépés
+        var r1 = r + dir;
+        if (onBoard(r1, c) && b[sq(r1, c)] === 0) {
+          addPawnMove(moves, i, sq(r1, c), p, 0, r1 === promoR);
+          // két lépés
+          var r2 = r + 2 * dir;
+          if (r === startR && b[sq(r2, c)] === 0) {
+            moves.push({ from: i, to: sq(r2, c), piece: p, captured: 0, promo: 0, flag: F_DOUBLE });
+          }
+        }
+        // ütések
+        for (var dc = -1; dc <= 1; dc += 2) {
+          var cc = c + dc;
+          if (!onBoard(r1, cc)) continue;
+          var to = sq(r1, cc);
+          var target = b[to];
+          if (target !== 0 && colorOf(target) !== color) {
+            addPawnMove(moves, i, to, p, target, r1 === promoR);
+          } else if (to === state.ep) {
+            // en passant ütés
+            moves.push({ from: i, to: to, piece: p, captured: (color === 0 ? -PAWN : PAWN), promo: 0, flag: F_EP });
+          }
+        }
+      } else if (t === KNIGHT) {
+        for (var n = 0; n < 8; n++) {
+          var rr = r + KNIGHT_OFF[n][0], cc2 = c + KNIGHT_OFF[n][1];
+          if (!onBoard(rr, cc2)) continue;
+          var to2 = sq(rr, cc2);
+          var tp = b[to2];
+          if (tp === 0 || colorOf(tp) !== color) {
+            moves.push({ from: i, to: to2, piece: p, captured: tp, promo: 0, flag: tp !== 0 ? 0 : F_NORMAL });
+          }
+        }
+      } else if (t === KING) {
+        for (var k = 0; k < 8; k++) {
+          var kr = r + KING_OFF[k][0], kc = c + KING_OFF[k][1];
+          if (!onBoard(kr, kc)) continue;
+          var to3 = sq(kr, kc);
+          var tp3 = b[to3];
+          if (tp3 === 0 || colorOf(tp3) !== color) {
+            moves.push({ from: i, to: to3, piece: p, captured: tp3, promo: 0, flag: tp3 !== 0 ? 0 : F_NORMAL });
+          }
+        }
+        // Sáncolás
+        addCastling(state, moves, color, i);
+      } else {
+        var dirs = (t === BISHOP) ? BISHOP_DIR : (t === ROOK) ? ROOK_DIR : QUEEN_DIR;
+        for (var d = 0; d < dirs.length; d++) {
+          var dr = r, dc3 = c;
+          while (true) {
+            dr += dirs[d][0]; dc3 += dirs[d][1];
+            if (!onBoard(dr, dc3)) break;
+            var to4 = sq(dr, dc3);
+            var tp4 = b[to4];
+            if (tp4 === 0) {
+              moves.push({ from: i, to: to4, piece: p, captured: 0, promo: 0, flag: F_NORMAL });
+            } else {
+              if (colorOf(tp4) !== color) {
+                moves.push({ from: i, to: to4, piece: p, captured: tp4, promo: 0, flag: 0 });
+              }
+              break;
+            }
+          }
+        }
+      }
+    }
+    return moves;
+  }
+
+  function addPawnMove(moves, from, to, piece, captured, promoting) {
+    if (promoting) {
+      var types = [QUEEN, ROOK, BISHOP, KNIGHT];
+      for (var i = 0; i < 4; i++) {
+        moves.push({ from: from, to: to, piece: piece, captured: captured, promo: types[i], flag: F_PROMO });
+      }
+    } else {
+      moves.push({ from: from, to: to, piece: piece, captured: captured, promo: 0, flag: F_NORMAL });
+    }
+  }
+
+  function addCastling(state, moves, color, kingSq) {
+    var b = state.board;
+    var r = (color === 0) ? 0 : 7;
+    if (kingSq !== sq(r, 4)) return; // a király a kiinduló mezőn kell legyen
+    var enemy = 1 - color;
+    if (isAttacked(b, kingSq, enemy)) return; // sakkban nem sáncolható
+    // Király oldal
+    var kBit = (color === 0) ? WK : BK;
+    if ((state.castling & kBit) &&
+        b[sq(r, 5)] === 0 && b[sq(r, 6)] === 0 &&
+        typeOf(b[sq(r, 7)]) === ROOK && colorOf(b[sq(r, 7)]) === color &&
+        !isAttacked(b, sq(r, 5), enemy) && !isAttacked(b, sq(r, 6), enemy)) {
+      moves.push({ from: kingSq, to: sq(r, 6), piece: (color === 0 ? KING : -KING), captured: 0, promo: 0, flag: F_CASTLE_K });
+    }
+    // Bástya oldal
+    var qBit = (color === 0) ? WQ : BQ;
+    if ((state.castling & qBit) &&
+        b[sq(r, 1)] === 0 && b[sq(r, 2)] === 0 && b[sq(r, 3)] === 0 &&
+        typeOf(b[sq(r, 0)]) === ROOK && colorOf(b[sq(r, 0)]) === color &&
+        !isAttacked(b, sq(r, 3), enemy) && !isAttacked(b, sq(r, 2), enemy)) {
+      moves.push({ from: kingSq, to: sq(r, 2), piece: (color === 0 ? KING : -KING), captured: 0, promo: 0, flag: F_CASTLE_Q });
+    }
+  }
+
+  // Lépés végrehajtása a state-en (mutálja). Visszaad egy undo rekordot.
+  function makeMove(state, mv) {
+    var b = state.board;
+    var color = colorOf(mv.piece);
+    var undo = {
+      captured: mv.captured,
+      from: mv.from, to: mv.to,
+      castling: state.castling,
+      ep: state.ep,
+      halfmove: state.halfmove,
+      epCapturedSq: -1,
+      rookFrom: -1, rookTo: -1, rookPiece: 0
+    };
+    // En passant ütott gyalog négyzete
+    if ((mv.flag & 0xF) === F_EP) {
+      var capR = (color === 0) ? (mv.to >> 3) - 1 : (mv.to >> 3) + 1;
+      undo.epCapturedSq = sq(capR, mv.to & 7);
+    }
+    // Figura mozgatása
+    var movingPiece = mv.promo ? (color === 0 ? mv.promo : -mv.promo) : mv.piece;
+    b[mv.from] = 0;
+    b[mv.to] = movingPiece;
+    // En passant eltávolítás
+    if (undo.epCapturedSq >= 0) b[undo.epCapturedSq] = 0;
+    // Sáncolás: bástyamozgatás
+    var fl = mv.flag & 0xF;
+    if (fl === F_CASTLE_K) {
+      var rr = (color === 0) ? 0 : 7;
+      b[sq(rr, 5)] = b[sq(rr, 7)];
+      b[sq(rr, 7)] = 0;
+      undo.rookFrom = sq(rr, 7); undo.rookTo = sq(rr, 5); undo.rookPiece = b[sq(rr, 5)];
+    } else if (fl === F_CASTLE_Q) {
+      var rr2 = (color === 0) ? 0 : 7;
+      b[sq(rr2, 3)] = b[sq(rr2, 0)];
+      b[sq(rr2, 0)] = 0;
+      undo.rookFrom = sq(rr2, 0); undo.rookTo = sq(rr2, 3); undo.rookPiece = b[sq(rr2, 3)];
+    }
+    // Sáncolási jogok frissítése
+    if (typeOf(mv.piece) === KING) {
+      if (color === 0) state.castling &= ~(WK | WQ);
+      else state.castling &= ~(BK | BQ);
+    }
+    // Bástya elmozdult a sarkából
+    if (undo.from === sq(0, 0)) state.castling &= ~WQ;
+    if (undo.from === sq(0, 7)) state.castling &= ~WK;
+    if (undo.from === sq(7, 0)) state.castling &= ~BQ;
+    if (undo.from === sq(7, 7)) state.castling &= ~BK;
+    // Bástyt ették a sarokban
+    if (undo.to === sq(0, 0)) state.castling &= ~WQ;
+    if (undo.to === sq(0, 7)) state.castling &= ~WK;
+    if (undo.to === sq(7, 0)) state.castling &= ~BQ;
+    if (undo.to === sq(7, 7)) state.castling &= ~BK;
+    // En passant cél
+    if (fl === F_DOUBLE) {
+      var mid = (undo.from + undo.to) / 2;
+      state.ep = mid;
+    } else {
+      state.ep = -1;
+    }
+    // Féllépés óra
+    if (typeOf(mv.piece) === PAWN || mv.captured !== 0) state.halfmove = 0;
+    else state.halfmove++;
+    // Lépő és teljes lépés
+    if (color === 1) state.fullmove++;
+    state.turn = 1 - state.turn;
+    return undo;
+  }
+
+  function unmakeMove(state, mv, undo) {
+    var b = state.board;
+    state.turn = 1 - state.turn;
+    var color = state.turn;
+    if (color === 1) state.fullmove--;
+    // Eredeti figura vissza a from mezőre (promóció esetén ez a gyalog).
+    b[mv.from] = mv.piece;
+    b[mv.to] = 0;
+    // Eltött figura visszaállítása
+    if (undo.epCapturedSq >= 0) {
+      b[undo.epCapturedSq] = undo.captured;
+    } else if (mv.captured !== 0) {
+      b[mv.to] = undo.captured;
+    }
+    // Bástya vissza
+    if (undo.rookFrom >= 0) {
+      b[undo.rookFrom] = undo.rookPiece;
+      b[undo.rookTo] = 0;
+    }
+    state.castling = undo.castling;
+    state.ep = undo.ep;
+    state.halfmove = undo.halfmove;
+  }
+
+  // Legális lépések = pseudolegális szűrve: "a saját király sakkban nincs a lépés után".
+  function legalMoves(state, color) {
+    if (color === undefined) color = state.turn;
+    var pseudo = genPseudo(state, color);
+    var legal = [];
+    for (var i = 0; i < pseudo.length; i++) {
+      var mv = pseudo[i];
+      var undo = makeMove(state, mv);
+      if (!inCheck(state, color)) legal.push(mv);
+      unmakeMove(state, mv, undo);
+    }
+    return legal;
+  }
+
+  // Pozíciókulcs ismétlés-észleléshez.
+  function positionKey(state) {
+    var s = '';
+    for (var i = 0; i < 64; i++) s += state.board[i] + ',';
+    s += '|' + state.turn + '|' + state.castling + '|' + state.ep;
+    return s;
+  }
+
+  // Játékállapot a lépő félnek: 'ongoing' | 'check' | 'checkmate' | 'stalemate' | 'draw50' | 'drawrepetition'
+  function status(state, repCount) {
+    var moves = legalMoves(state);
+    var checked = inCheck(state, state.turn);
+    if (moves.length === 0) {
+      if (checked) return 'checkmate';
+      return 'stalemate';
+    }
+    if (state.halfmove >= 100) return 'draw50';
+    if (repCount && repCount >= 3) return 'drawrepetition';
+    return checked ? 'check' : 'ongoing';
+  }
+
+  // Négyzet -> algebrai, pl. "e4"
+  function squareName(i) {
+    var r = i >> 3, c = i & 7;
+    return 'abcdefgh'[c] + (r + 1);
+  }
+
+  // Lépés -> olvasható jelölés (koordináta alapú), sakk/matt utójellel.
+  function moveToSan(state, mv) {
+    var s;
+    var fl = mv.flag & 0xF;
+    if (fl === F_CASTLE_K) s = 'O-O';
+    else if (fl === F_CASTLE_Q) s = 'O-O-O';
+    else {
+      var cap = mv.captured !== 0 || fl === F_EP;
+      s = squareName(mv.from) + (cap ? 'x' : '-') + squareName(mv.to);
+      if (mv.promo) {
+        var names = { 5: 'Q', 4: 'R', 3: 'B', 2: 'N' };
+        s += '=' + (names[mv.promo] || 'Q');
+      }
+    }
+    // Sakk/matt meghatározása a lépés elvégzésével
+    var undo = makeMove(state, mv);
+    var st2 = status(state);
+    unmakeMove(state, mv, undo);
+    if (st2 === 'checkmate') s += '#';
+    else if (st2 === 'check') s += '+';
+    return s;
+  }
+
+  return {
+    PAWN: PAWN, KNIGHT: KNIGHT, BISHOP: BISHOP, ROOK: ROOK, QUEEN: QUEEN, KING: KING,
+    WK: WK, WQ: WQ, BK: BK, BQ: BQ,
+    F_NORMAL: F_NORMAL, F_DOUBLE: F_DOUBLE, F_EP: F_EP, F_CASTLE_K: F_CASTLE_K, F_CASTLE_Q: F_CASTLE_Q, F_PROMO: F_PROMO,
+    newState: newState, fromFEN: fromFEN,
+    isAttacked: isAttacked, inCheck: inCheck, findKing: findKing,
+    genPseudo: genPseudo, legalMoves: legalMoves,
+    makeMove: makeMove, unmakeMove: unmakeMove,
+    positionKey: positionKey, status: status,
+    squareName: squareName, moveToSan: moveToSan,
+    colorOf: colorOf, typeOf: typeOf, sq: sq
+  };
+})();// ===== SAKK GÉP (negamax + alpha-beta, anyag + figura-táblázatok) =====
+// buildAI(E) -> {bestMove, evaluate, MATE}. Tiszta logika, DOM nélkül.
+function buildAI(E) {
+  'use strict';
+  var MATE = 1000000;
+
+  // Figura-táblázatok, standard "8. sor elől" orientáció (index 0 = a8).
+  var PST = {
+    1: [ // gyalog
+       0,  0,  0,  0,  0,  0,  0,  0,
+      50, 50, 50, 50, 50, 50, 50, 50,
+      10, 10, 20, 30, 30, 20, 10, 10,
+       5,  5, 10, 25, 25, 10,  5,  5,
+       0,  0,  0, 20, 20,  0,  0,  0,
+       5, -5,-10,  0,  0,-10, -5,  5,
+       5, 10, 10,-20,-20, 10, 10,  5,
+       0,  0,  0,  0,  0,  0,  0,  0],
+    2: [ // huszár
+     -50,-40,-30,-30,-30,-30,-40,-50,
+     -40,-20,  0,  0,  0,  0,-20,-40,
+     -30,  0, 10, 15, 15, 10,  0,-30,
+     -30,  5, 15, 20, 20, 15,  5,-30,
+     -30,  0, 15, 20, 20, 15,  0,-30,
+     -30,  5, 10, 15, 15, 10,  5,-30,
+     -40,-20,  0,  5,  5,  0,-20,-40,
+     -50,-40,-30,-30,-30,-30,-40,-50],
+    3: [ // futó
+     -20,-10,-10,-10,-10,-10,-10,-20,
+     -10,  0,  0,  0,  0,  0,  0,-10,
+     -10,  0,  5, 10, 10,  5,  0,-10,
+     -10,  5,  5, 10, 10,  5,  5,-10,
+     -10,  0, 10, 10, 10, 10,  0,-10,
+     -10, 10, 10, 10, 10, 10, 10,-10,
+     -10,  5,  0,  0,  0,  0,  5,-10,
+     -20,-10,-10,-10,-10,-10,-10,-20],
+    4: [ // bástya
+       0,  0,  0,  0,  0,  0,  0,  0,
+       5, 10, 10, 10, 10, 10, 10,  5,
+      -5,  0,  0,  0,  0,  0,  0, -5,
+      -5,  0,  0,  0,  0,  0,  0, -5,
+      -5,  0,  0,  0,  0,  0,  0, -5,
+      -5,  0,  0,  0,  0,  0,  0, -5,
+      -5,  0,  0,  0,  0,  0,  0, -5,
+       0,  0,  0,  5,  5,  0,  0,  0],
+    5: [ // királynő
+     -20,-10,-10, -5, -5,-10,-10,-20,
+     -10,  0,  0,  0,  0,  0,  0,-10,
+     -10,  0,  5,  5,  5,  5,  0,-10,
+      -5,  0,  5,  5,  5,  5,  0, -5,
+       0,  0,  5,  5,  5,  5,  0, -5,
+     -10,  5,  5,  5,  5,  5,  0,-10,
+     -10,  0,  5,  0,  0,  0,  0,-10,
+     -20,-10,-10, -5, -5,-10,-10,-20],
+    6: [ // király (partéjszaka)
+     -30,-40,-40,-50,-50,-40,-40,-30,
+     -30,-40,-40,-50,-50,-40,-40,-30,
+     -30,-40,-40,-50,-50,-40,-40,-30,
+     -30,-40,-40,-50,-50,-40,-40,-30,
+     -20,-30,-30,-40,-40,-30,-30,-20,
+     -10,-20,-20,-20,-20,-20,-20,-10,
+      20, 20,  0,  0,  0,  0, 20, 20,
+      20, 30, 10,  0,  0, 10, 30, 20]
+  };
+  var VAL = { 1: 100, 2: 320, 3: 330, 4: 500, 5: 900, 6: 0 };
+
+  function pstFor(type, i, color) {
+    var t = PST[type];
+    var idx = (color === 0) ? ((7 - (i >> 3)) * 8 + (i & 7)) : ((i >> 3) * 8 + (i & 7));
+    return t[idx];
+  }
+
+  // Pontszám a lépő fél szemszögéből (pozitív = neki kedvező).
+  function evaluate(state) {
+    var score = 0;
+    for (var i = 0; i < 64; i++) {
+      var p = state.board[i];
+      if (!p) continue;
+      var color = E.colorOf(p);
+      var type = E.typeOf(p);
+      var v = VAL[type] + pstFor(type, i, color);
+      score += (color === 0 ? v : -v);
+    }
+    return (state.turn === 0 ? score : -score);
+  }
+
+  function moveScore(m) {
+    var s = 0;
+    if (m.captured) s += 10 * VAL[E.typeOf(m.captured)] - VAL[E.typeOf(m.piece)];
+    if (m.promo) s += VAL[m.promo];
+    return s;
+  }
+  function orderMoves(moves) {
+    return moves.slice().sort(function (a, b) { return moveScore(b) - moveScore(a); });
+  }
+
+  var nodes = 0;
+  function negamax(state, depth, alpha, beta, ply) {
+    nodes++;
+    if (state.halfmove >= 100) return 0; // 50 lépéses döntetlen
+    if (depth === 0) return evaluate(state);
+    var moves = E.legalMoves(state);
+    if (moves.length === 0) {
+      if (E.inCheck(state, state.turn)) return -MATE + ply;
+      return 0; // patt
+    }
+    moves = orderMoves(moves);
+    var best = -Infinity;
+    for (var i = 0; i < moves.length; i++) {
+      var undo = E.makeMove(state, moves[i]);
+      var score = -negamax(state, depth - 1, -beta, -alpha, ply + 1);
+      E.unmakeMove(state, moves[i], undo);
+      if (score > best) best = score;
+      if (best > alpha) alpha = best;
+      if (alpha >= beta) break;
+    }
+    return best;
+  }
+
+  // Visszaad {move, score, nodes} objektumot, vagy null-t, ha nincs lépés.
+  function bestMove(state, depth) {
+    nodes = 0;
+    var moves = orderMoves(E.legalMoves(state));
+    if (moves.length === 0) return null;
+    var best = null, bestScore = -Infinity;
+    var alpha = -Infinity, beta = Infinity;
+    for (var i = 0; i < moves.length; i++) {
+      var undo = E.makeMove(state, moves[i]);
+      var score = -negamax(state, depth - 1, -beta, -alpha, 1);
+      E.unmakeMove(state, moves[i], undo);
+      score += (Math.random() - 0.5) * 0.9; // apró változatosság az egyenlők között
+      if (score > bestScore) { bestScore = score; best = moves[i]; }
+    }
+    return { move: best, score: bestScore, nodes: nodes };
+  }
+
+  return { bestMove: bestMove, evaluate: evaluate, MATE: MATE, PST: PST, VAL: VAL };
+}// ===== 3D MATEMATIKA (oszlopos mat4, WebGL konvenció) + kamera + tábla-választás =====
+// buildM3D() -> segédfüggvények. Tiszta matek, DOM nélkül.
+function buildM3D() {
+  'use strict';
+
+  // ---- vec3 segédek ([tomb x,y,z]) ----
+  function vsub(a, b) { return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]; }
+  function vadd(a, b) { return [a[0] + b[0], a[1] + b[1], a[2] + b[2]]; }
+  function vscale(a, s) { return [a[0] * s, a[1] * s, a[2] * s]; }
+  function vdot(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+  function vcross(a, b) {
+    return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  }
+  function vlen(a) { return Math.sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]); }
+  function vnorm(a) { var l = vlen(a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; }
+
+  // ---- mat4 (oszlopos, 16 elem) ----
+  function m4identity() {
+    return [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+  }
+
+  // out = a * b  (gl-matrix mat4.multiply, oszlopos)
+  function m4mul(a, b) {
+    var a00 = a[0], a01 = a[1], a02 = a[2], a03 = a[3],
+        a10 = a[4], a11 = a[5], a12 = a[6], a13 = a[7],
+        a20 = a[8], a21 = a[9], a22 = a[10], a23 = a[11],
+        a30 = a[12], a31 = a[13], a32 = a[14], a33 = a[15];
+    var out = new Array(16);
+    for (var i = 0; i < 4; i++) {
+      var b0 = b[i * 4], b1 = b[i * 4 + 1], b2 = b[i * 4 + 2], b3 = b[i * 4 + 3];
+      out[i * 4]     = b0 * a00 + b1 * a10 + b2 * a20 + b3 * a30;
+      out[i * 4 + 1] = b0 * a01 + b1 * a11 + b2 * a21 + b3 * a31;
+      out[i * 4 + 2] = b0 * a02 + b1 * a12 + b2 * a22 + b3 * a32;
+      out[i * 4 + 3] = b0 * a03 + b1 * a13 + b2 * a23 + b3 * a33;
+    }
+    return out;
+  }
+
+  // Peraszpektivikus vetítés (gluPerspective equivalents, oszlopos).
+  function perspective(fovy, aspect, near, far) {
+    var f = 1.0 / Math.tan(fovy / 2);
+    var nf = 1 / (near - far);
+    return [
+      f / aspect, 0, 0, 0,
+      0, f, 0, 0,
+      0, 0, (far + near) * nf, -1,
+      0, 0, (2 * far * near) * nf, 0
+    ];
+  }
+
+  // Nézet mátrix (gluLookAt equivalents, oszlopos).
+  function lookAt(eye, center, up) {
+    var z = vnorm(vsub(eye, center));       // a forward a -z
+    var x = vnorm(vcross(up, z));
+    var y = vcross(z, x);
+    return [
+      x[0], y[0], z[0], 0,
+      x[1], y[1], z[1], 0,
+      x[2], y[2], z[2], 0,
+      -vdot(x, eye), -vdot(y, eye), -vdot(z, eye), 1
+    ];
+  }
+
+  // Eltolás mátrix.
+  function translation(x, y, z) {
+    return [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1];
+  }
+
+  // mat4 * vec4 (oszlopos). v = [x,y,z,w].
+  function m4xform4(m, v) {
+    return [
+      m[0] * v[0] + m[4] * v[1] + m[8] * v[2] + m[12] * v[3],
+      m[1] * v[0] + m[5] * v[1] + m[9] * v[2] + m[13] * v[3],
+      m[2] * v[0] + m[6] * v[1] + m[10] * v[2] + m[14] * v[3],
+      m[3] * v[0] + m[7] * v[1] + m[11] * v[2] + m[15] * v[3]
+    ];
+  }
+
+  // ---- Kamera (pálya egy célpont körül) ----
+  // Tábla elrendezés: (r,c) négyzet középpontja = világ (x = c-3.5, y = 0, z = 3.5 - r).
+  // r=0 (1. sor, fehér) z=+3.5-nál; r=7 (8. sor) z=-3.5-nél. c=0 (a) x=-3.5-nél.
+  function squareCenter(r, c) { return [c - 3.5, 0, 3.5 - r]; }
+
+  function orbitEye(target, yaw, pitch, dist) {
+    var cp = Math.cos(pitch), sp = Math.sin(pitch);
+    var dir = [cp * Math.sin(yaw), sp, cp * Math.cos(yaw)];
+    return vadd(target, vscale(dir, dist));
+  }
+
+  function cameraBasis(eye, target) {
+    var forward = vnorm(vsub(target, eye));
+    var worldUp = [0, 1, 0];
+    var right = vnorm(vcross(forward, worldUp));
+    var up = vcross(right, forward);
+    return { forward: forward, right: right, up: up };
+  }
+
+  // Egy világpont vetítése képernyő-pixelbe egy VP mátrixszal.
+  function projectPoint(vp, p, W, H) {
+    var clip = m4xform4(vp, [p[0], p[1], p[2], 1]);
+    if (clip[3] === 0) return null;
+    var ndcX = clip[0] / clip[3], ndcY = clip[1] / clip[3];
+    return { x: (ndcX + 1) / 2 * W, y: (1 - ndcY) / 2 * H };
+  }
+
+  // Sugár a kamerából egy képernyő-pixelen át, a tábla síkjával (y=0) metsve.
+  // Visszaada {r,c} négyzetet, vagy null-t, ha a sugár elhibázza a táblát.
+  function pickSquare(eye, basis, fov, aspect, px, py, W, H) {
+    var ndcX = (2 * px / W) - 1;
+    var ndcY = 1 - (2 * py / H);
+    var tanHalf = Math.tan(fov / 2);
+    var dir = vnorm(vadd(
+      basis.forward,
+      vadd(
+        vscale(basis.right, ndcX * aspect * tanHalf),
+        vscale(basis.up, ndcY * tanHalf)
+      )
+    ));
+    if (dir[1] >= -1e-6) return null; // a sugár nem lefelé mutat a tábla felé
+    var t = -eye[1] / dir[1];
+    if (t < 0) return null;
+    var hit = vadd(eye, vscale(dir, t));
+    var c = Math.floor(hit[0] + 4);
+    var r = Math.floor(4 - hit[2]);
+    if (c < 0 || c > 7 || r < 0 || r > 7) return null;
+    return { r: r, c: c, x: hit[0], z: hit[2] };
+  }
+
+  return {
+    vsub: vsub, vadd: vadd, vscale: vscale, vdot: vdot, vcross: vcross, vlen: vlen, vnorm: vnorm,
+    m4identity: m4identity, m4mul: m4mul, perspective: perspective, lookAt: lookAt,
+    translation: translation, m4xform4: m4xform4,
+    squareCenter: squareCenter, orbitEye: orbitEye, cameraBasis: cameraBasis,
+    projectPoint: projectPoint, pickSquare: pickSquare
+  };
+}// ===== GEOMETRIA: figura- és tábla-hálók =====
+// Lapos (sík) megvilágítást használunk; a fragment shader kétoldalas normált
+// forgat, így a csúcsrend (winding) nem befolyásolja a láthatóságot/sebeséget.
+var TAU = Math.PI * 2;
+
+function pushTri(pos, nor, a, b, c) {
+  var ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+  var vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+  var nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+  var l = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1;
+  nx /= l; ny /= l; nz /= l;
+  pos.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
+  nor.push(nx, ny, nz, nx, ny, nz, nx, ny, nz);
+}
+function pushQuad(pos, nor, a, b, c, d) {
+  pushTri(pos, nor, a, b, c);
+  pushTri(pos, nor, a, c, d);
+}
+
+// Függleges henger (cx,cz) középpontal, y0-tól y0+h magassággal.
+function addCyl(pos, nor, cx, cz, y0, rBot, rTop, h, seg) {
+  var y1 = y0 + h;
+  for (var i = 0; i < seg; i++) {
+    var a0 = i / seg * TAU, a1 = (i + 1) / seg * TAU;
+    var c0 = Math.cos(a0), s0 = Math.sin(a0), c1 = Math.cos(a1), s1 = Math.sin(a1);
+    var bx0 = cx + c0 * rBot, bz0 = cz + s0 * rBot, bx1 = cx + c1 * rBot, bz1 = cz + s1 * rBot;
+    var tx0 = cx + c0 * rTop, tz0 = cz + s0 * rTop, tx1 = cx + c1 * rTop, tz1 = cz + s1 * rTop;
+    pushQuad(pos, nor, [bx0, y0, bz0], [bx1, y0, bz1], [tx1, y1, tz1], [tx0, y1, tz0]);
+    if (rTop > 0.0001) pushTri(pos, nor, [cx, y1, cz], [tx0, y1, tz0], [tx1, y1, tz1]);
+    if (rBot > 0.0001) pushTri(pos, nor, [cx, y0, cz], [bx1, y0, bz1], [bx0, y0, bz0]);
+  }
+}
+
+// gömb (cx,cy,cz) középpontal.
+function addSph(pos, nor, cx, cy, cz, r, seg, rings) {
+  function pt(th, ph) {
+    return [cx + r * Math.sin(th) * Math.cos(ph), cy + r * Math.cos(th), cz + r * Math.sin(th) * Math.sin(ph)];
+  }
+  for (var i = 0; i < rings; i++) {
+    var th0 = i / rings * Math.PI, th1 = (i + 1) / rings * Math.PI;
+    for (var j = 0; j < seg; j++) {
+      var ph0 = j / seg * TAU, ph1 = (j + 1) / seg * TAU;
+      var p00 = pt(th0, ph0), p01 = pt(th0, ph1), p10 = pt(th1, ph0), p11 = pt(th1, ph1);
+      pushTri(pos, nor, p00, p10, p01);
+      pushTri(pos, nor, p01, p10, p11);
+    }
+  }
+}
+
+// Tégla (x,y,z) alsó középpontal, w×h×d.
+function addBox(pos, nor, x, y, z, w, h, d) {
+  var x0 = x - w / 2, x1 = x + w / 2, y0 = y, y1 = y + h, z0 = z - d / 2, z1 = z + d / 2;
+  var A = [x0, y0, z0], B = [x1, y0, z0], C = [x1, y1, z0], D = [x0, y1, z0];
+  var E = [x0, y0, z1], F = [x1, y0, z1], G = [x1, y1, z1], H = [x0, y1, z1];
+  pushQuad(pos, nor, A, B, F, E);
+  pushQuad(pos, nor, D, C, G, H);
+  pushQuad(pos, nor, A, B, C, D);
+  pushQuad(pos, nor, E, F, G, H);
+  pushQuad(pos, nor, A, E, H, D);
+  pushQuad(pos, nor, B, F, G, C);
+}
+
+// Dőlt tégla: az X tengely körül elforgatva a (x,y,z) pivotról (huszár feje).
+function addBoxTilt(pos, nor, x, y, z, w, h, d, tilt) {
+  var ct = Math.cos(tilt), st = Math.sin(tilt);
+  function rp(lx, ly, lz) {
+    var ry = ly * ct - lz * st, rz = ly * st + lz * ct;
+    return [x + lx, y + ry, z + rz];
+  }
+  var A = rp(-w / 2, 0, -d / 2), B = rp(w / 2, 0, -d / 2), C = rp(w / 2, h, -d / 2), D = rp(-w / 2, h, -d / 2);
+  var E = rp(-w / 2, 0, d / 2), F = rp(w / 2, 0, d / 2), G = rp(w / 2, h, d / 2), H = rp(-w / 2, h, d / 2);
+  pushQuad(pos, nor, A, B, F, E);
+  pushQuad(pos, nor, D, C, G, H);
+  pushQuad(pos, nor, A, B, C, D);
+  pushQuad(pos, nor, E, F, G, H);
+  pushQuad(pos, nor, A, E, H, D);
+  pushQuad(pos, nor, B, F, G, C);
+}
+
+// Egy figura-típus hálója (helyi tér, alap y=0-ban). {pos, nor}.
+function buildPiece(type) {
+  var pos = [], nor = [];
+  var SEG = 14;
+  if (type === ChessEngine.PAWN) {
+    addCyl(pos, nor, 0, 0, 0, 0.20, 0.15, 0.09, SEG);
+    addCyl(pos, nor, 0, 0, 0.09, 0.09, 0.07, 0.08, SEG);
+    addSph(pos, nor, 0, 0.26, 0, 0.13, SEG, 8);
+  } else if (type === ChessEngine.ROOK) {
+    addCyl(pos, nor, 0, 0, 0, 0.22, 0.18, 0.07, SEG);
+    addCyl(pos, nor, 0, 0, 0.07, 0.15, 0.14, 0.26, SEG);
+    addCyl(pos, nor, 0, 0, 0.33, 0.18, 0.18, 0.05, SEG);
+    for (var i = 0; i < 6; i++) {
+      var a = i / 6 * TAU;
+      addBox(pos, nor, Math.cos(a) * 0.14, 0.38, Math.sin(a) * 0.14, 0.09, 0.08, 0.09);
+    }
+  } else if (type === ChessEngine.KNIGHT) {
+    addCyl(pos, nor, 0, 0, 0, 0.22, 0.17, 0.08, SEG);
+    addBox(pos, nor, 0, 0.08, 0.02, 0.20, 0.20, 0.22);
+    addBoxTilt(pos, nor, 0, 0.28, -0.02, 0.16, 0.20, 0.16, -0.5);
+    addBox(pos, nor, 0, 0.44, -0.16, 0.10, 0.08, 0.14);
+    addBox(pos, nor, -0.05, 0.46, 0.02, 0.04, 0.08, 0.04);
+    addBox(pos, nor, 0.05, 0.46, 0.02, 0.04, 0.08, 0.04);
+  } else if (type === ChessEngine.BISHOP) {
+    addCyl(pos, nor, 0, 0, 0, 0.21, 0.16, 0.07, SEG);
+    addCyl(pos, nor, 0, 0, 0.07, 0.13, 0.09, 0.22, SEG);
+    addSph(pos, nor, 0, 0.31, 0, 0.05, SEG, 6);
+    addCyl(pos, nor, 0, 0, 0.30, 0.10, 0.0, 0.16, SEG);
+    addSph(pos, nor, 0, 0.48, 0, 0.045, SEG, 6);
+  } else if (type === ChessEngine.QUEEN) {
+    addCyl(pos, nor, 0, 0, 0, 0.23, 0.17, 0.08, SEG);
+    addCyl(pos, nor, 0, 0, 0.08, 0.15, 0.10, 0.30, SEG);
+    addCyl(pos, nor, 0, 0, 0.38, 0.13, 0.06, 0.10, SEG);
+    addSph(pos, nor, 0, 0.52, 0, 0.06, SEG, 8);
+    for (var q = 0; q < 8; q++) {
+      var aq = q / 8 * TAU;
+      addSph(pos, nor, Math.cos(aq) * 0.11, 0.44, Math.sin(aq) * 0.11, 0.03, 6, 4);
+    }
+  } else if (type === ChessEngine.KING) {
+    addCyl(pos, nor, 0, 0, 0, 0.23, 0.17, 0.08, SEG);
+    addCyl(pos, nor, 0, 0, 0.08, 0.15, 0.10, 0.32, SEG);
+    addCyl(pos, nor, 0, 0, 0.40, 0.13, 0.07, 0.10, SEG);
+    addSph(pos, nor, 0, 0.54, 0, 0.05, SEG, 8);
+    addBox(pos, nor, 0, 0.56, 0, 0.045, 0.18, 0.045);
+    addBox(pos, nor, 0, 0.66, 0, 0.16, 0.045, 0.045);
+  }
+  return { pos: pos, nor: nor };
+}
+
+// Tábla-keret + oldalélek (statikus, sötét fa).
+function buildBoardFrame() {
+  var pos = [], nor = [];
+  var outer = 4.6, inner = 4.0, yTop = 0, yBot = -0.4;
+  // keret-sapka (4 sáv y=0-ban)
+  pushQuad(pos, nor, [-outer, yTop, -outer], [outer, yTop, -outer], [outer, yTop, -inner], [-outer, yTop, -inner]);
+  pushQuad(pos, nor, [-outer, yTop, inner], [outer, yTop, inner], [outer, yTop, outer], [-outer, yTop, outer]);
+  pushQuad(pos, nor, [-outer, yTop, -inner], [-inner, yTop, -inner], [-inner, yTop, inner], [-outer, yTop, inner]);
+  pushQuad(pos, nor, [inner, yTop, -inner], [outer, yTop, -inner], [outer, yTop, inner], [inner, yTop, inner]);
+  // oldalelek (y=0-tól yBot-ig)
+  pushQuad(pos, nor, [-outer, yTop, -outer], [outer, yTop, -outer], [outer, yBot, -outer], [-outer, yBot, -outer]);
+  pushQuad(pos, nor, [-outer, yTop, outer], [outer, yTop, outer], [outer, yBot, outer], [-outer, yBot, outer]);
+  pushQuad(pos, nor, [-outer, yTop, -outer], [-outer, yTop, outer], [-outer, yBot, outer], [-outer, yBot, -outer]);
+  pushQuad(pos, nor, [outer, yTop, -outer], [outer, yTop, outer], [outer, yBot, outer], [outer, yBot, -outer]);
+  return { pos: pos, nor: nor };
+}
+
+// 8x8 játéksapka (y=0), színe dinamikusan állítható.
+function buildBoardSquares() {
+  var pos = [], nor = [];
+  for (var r = 0; r < 8; r++) {
+    for (var c = 0; c < 8; c++) {
+      var x0 = c - 4, x1 = c - 3, z0 = 3 - r, z1 = 4 - r;
+      pushQuad(pos, nor, [x0, 0, z0], [x1, 0, z0], [x1, 0, z1], [x0, 0, z1]);
+    }
+  }
+  return { pos: pos, nor: nor };
+}// ===== WEBGL RENDERER =====
+var FOV = 50 * Math.PI / 180;
+var NEAR = 0.5, FAR = 100;
+var LIGHT_DIR = (function () { var l = [0.45, 1.0, 0.55]; var n = Math.sqrt(l[0]*l[0]+l[1]*l[1]+l[2]*l[2]); return [l[0]/n, l[1]/n, l[2]/n]; })();
+
+// Színek (RGB 0..1)
+var COL_LIGHT_SQ = [0.90, 0.80, 0.62];
+var COL_DARK_SQ  = [0.55, 0.36, 0.20];
+var COL_FRAME    = [0.36, 0.24, 0.14];
+var COL_WHITE_P  = [0.93, 0.90, 0.84];
+var COL_BLACK_P  = [0.17, 0.14, 0.12];
+var COL_SEL   = [0.98, 0.85, 0.25];
+var COL_MOVE  = [0.35, 0.80, 0.40];
+var COL_CAP   = [0.90, 0.30, 0.25];
+var COL_LAST  = [0.35, 0.55, 0.90];
+var COL_CHK   = [0.95, 0.25, 0.20];
+
+var VS_SRC = [
+  'attribute vec3 aPos;',
+  'attribute vec3 aNormal;',
+  'attribute vec3 aColor;',
+  'uniform mat4 uVP;',
+  'varying vec3 vNormal;',
+  'varying vec3 vColor;',
+  'varying vec3 vPos;',
+  'void main(){',
+  '  vNormal = aNormal;',
+  '  vColor = aColor;',
+  '  vPos = aPos;',
+  '  gl_Position = uVP * vec4(aPos, 1.0);',
+  '}'
+].join('\n');
+
+var FS_SRC = [
+  'precision mediump float;',
+  'varying vec3 vNormal;',
+  'varying vec3 vColor;',
+  'varying vec3 vPos;',
+  'uniform vec3 uLight;',
+  'uniform vec3 uEye;',
+  'void main(){',
+  '  vec3 N = normalize(vNormal);',
+  '  vec3 V = normalize(uEye - vPos);',
+  '  if (dot(N, V) < 0.0) N = -N;', // kétoldalas megvilágítás
+  '  float diff = max(dot(N, uLight), 0.0);',
+  '  vec3 col = vColor * (0.38 + 0.72 * diff);',
+  '  gl_FragColor = vec4(col, 1.0);',
+  '}'
+].join('\n');
+
+var canvas, gl, program, loc, MESH = {};
+
+function compileShader(type, src) {
+  var s = gl.createShader(type);
+  gl.shaderSource(s, src);
+  gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+    throw new Error('Shader hiba: ' + gl.getShaderInfoLog(s));
+  }
+  return s;
+}
+function createProgram(vs, fs) {
+  var p = gl.createProgram();
+  gl.attachShader(p, compileShader(gl.VERTEX_SHADER, vs));
+  gl.attachShader(p, compileShader(gl.FRAGMENT_SHADER, fs));
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+    throw new Error('Program hiba: ' + gl.getProgramInfoLog(p));
+  }
+  return p;
+}
+function makeBuf(data, dynamic) {
+  var b = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, b);
+  gl.bufferData(gl.ARRAY_BUFFER, data, dynamic ? gl.DYNAMIC_DRAW : gl.STATIC_DRAW);
+  return b;
+}
+function createMesh(pos, nor, col, dynamic) {
+  var m = { count: (pos.length / 3) | 0 };
+  m.posBuf = makeBuf(new Float32Array(pos), dynamic);
+  m.norBuf = makeBuf(new Float32Array(nor), dynamic);
+  m.colBuf = makeBuf(new Float32Array(col), dynamic);
+  return m;
+}
+function updateMesh(m, pos, nor, col) {
+  gl.bindBuffer(gl.ARRAY_BUFFER, m.posBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(pos), gl.DYNAMIC_DRAW);
+  gl.bindBuffer(gl.ARRAY_BUFFER, m.norBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(nor), gl.DYNAMIC_DRAW);
+  gl.bindBuffer(gl.ARRAY_BUFFER, m.colBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(col), gl.DYNAMIC_DRAW);
+  m.count = (pos.length / 3) | 0;
+}
+function drawMesh(m) {
+  gl.bindBuffer(gl.ARRAY_BUFFER, m.posBuf);
+  gl.vertexAttribPointer(loc.aPos, 3, gl.FLOAT, false, 0, 0);
+  gl.bindBuffer(gl.ARRAY_BUFFER, m.norBuf);
+  gl.vertexAttribPointer(loc.aNormal, 3, gl.FLOAT, false, 0, 0);
+  gl.bindBuffer(gl.ARRAY_BUFFER, m.colBuf);
+  gl.vertexAttribPointer(loc.aColor, 3, gl.FLOAT, false, 0, 0);
+  gl.drawArrays(gl.TRIANGLES, 0, m.count);
+}
+function repeatColor(n, col) {
+  var a = new Array(n);
+  for (var i = 0; i < n; i += 3) { a[i] = col[0]; a[i + 1] = col[1]; a[i + 2] = col[2]; }
+  return a;
+}
+
+function initGL() {
+  program = createProgram(VS_SRC, FS_SRC);
+  gl.useProgram(program);
+  loc = {
+    aPos: gl.getAttribLocation(program, 'aPos'),
+    aNormal: gl.getAttribLocation(program, 'aNormal'),
+    aColor: gl.getAttribLocation(program, 'aColor'),
+    uVP: gl.getUniformLocation(program, 'uVP'),
+    uLight: gl.getUniformLocation(program, 'uLight'),
+    uEye: gl.getUniformLocation(program, 'uEye')
+  };
+  gl.enableVertexAttribArray(loc.aPos);
+  gl.enableVertexAttribArray(loc.aNormal);
+  gl.enableVertexAttribArray(loc.aColor);
+  gl.enable(gl.DEPTH_TEST);
+  gl.depthFunc(gl.LEQUAL);
+  gl.disable(gl.CULL_FACE);
+  gl.clearColor(0.07, 0.06, 0.05, 1);
+
+  var fr = buildBoardFrame();
+  MESH.frame = createMesh(fr.pos, fr.nor, repeatColor(fr.pos.length, COL_FRAME), false);
+  var sq = buildBoardSquares();
+  MESH.squares = createMesh(sq.pos, sq.nor, new Float32Array(sq.pos.length), true);
+  MESH.pieces = createMesh([], [], [], true);
+}
+
+function resize() {
+  var rect = canvas.getBoundingClientRect();
+  var dpr = window.devicePixelRatio || 1;
+  var w = Math.max(1, Math.round(rect.width * dpr));
+  var h = Math.max(1, Math.round(rect.height * dpr));
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+}
+
+function render() {
+  resize();
+  var W = canvas.width, H = Math.max(1, canvas.height);
+  var aspect = W / H;
+  var eye = M3D.orbitEye(camera.target, camera.yaw, camera.pitch, camera.dist);
+  var proj = M3D.perspective(FOV, aspect, NEAR, FAR);
+  var view = M3D.lookAt(eye, camera.target, [0, 1, 0]);
+  var vp = M3D.m4mul(proj, view);
+  gl.viewport(0, 0, W, H);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.useProgram(program);
+  gl.uniformMatrix4fv(loc.uVP, false, new Float32Array(vp));
+  gl.uniform3f(loc.uLight, LIGHT_DIR[0], LIGHT_DIR[1], LIGHT_DIR[2]);
+  gl.uniform3f(loc.uEye, eye[0], eye[1], eye[2]);
+  drawMesh(MESH.frame);
+  drawMesh(MESH.squares);
+  drawMesh(MESH.pieces);
+}// ===== JÁTÉKVEZÉRLŐ ÉS UI =====
+var AI = buildAI(ChessEngine);
+var M3D = buildM3D();
+
+// Állapot
+var state, moveHist, repMap, selected, targets;
+var mode = 'hvh';          // 'hvh' = ember-ember, 'hva' = ember-gép
+var aiColor = 1;           // a gép feketével játszik
+var aiDepth = 3;
+var gameOver = false, busy = false, statusNote = '';
+var aiSeq = 0;             // AI generációszámláló: newGame/setMode érvényteleníti a függő kört
+var pendingPromo = null;
+var piecesDirty = true, colorsDirty = true;
+var camera = { yaw: 0, pitch: 0.85, dist: 13, target: [0, 0, 0] };
+var PIECE_MESH = {};
+
+// DOM
+var statusEl, movesEl, promoEl, btnNew, btnUndo, btnMode, selDepth;
+
+// Egér/érintés állapot
+var mouseDown = false, dragging = false, lastX = 0, lastY = 0, downX = 0, downY = 0;
+var touchMode = null, touchStartX = 0, touchStartY = 0, touchMoved = false, pinchDist = 0;
+
+function clamp(v, a, b) { return v < a ? a : (v > b ? b : v); }
+function mix(a, b, t) { return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]; }
+
+// --- Hálók újrapostolása ---
+function rebuildPieces() {
+  var pos = [], nor = [], col = [];
+  for (var i = 0; i < 64; i++) {
+    var p = state.board[i];
+    if (p === 0) continue;
+    var color = ChessEngine.colorOf(p);
+    var type = ChessEngine.typeOf(p);
+    var r = i >> 3, c = i & 7;
+    var center = M3D.squareCenter(r, c);
+    var mesh = PIECE_MESH[type];
+    var flip = (type === ChessEngine.KNIGHT && color === 1); // huszár feje fekete felé
+    var baseCol = (color === 0) ? COL_WHITE_P : COL_BLACK_P;
+    for (var v = 0; v < mesh.pos.length; v += 3) {
+      var x = mesh.pos[v], y = mesh.pos[v + 1] + 0.02, z = mesh.pos[v + 2];
+      var nx = mesh.nor[v], ny = mesh.nor[v + 1], nz = mesh.nor[v + 2];
+      if (flip) { z = -z; nz = -nz; }
+      pos.push(x + center[0], y, z + center[2]);
+      nor.push(nx, ny, nz);
+      col.push(baseCol[0], baseCol[1], baseCol[2]);
+    }
+  }
+  updateMesh(MESH.pieces, pos, nor, col);
+}
+
+function rebuildBoardColors() {
+  var n = MESH.squares.count * 3;
+  var col = new Array(n);
+  var lastFrom = -1, lastTo = -1;
+  if (moveHist.length) { var lm = moveHist[moveHist.length - 1].move; lastFrom = lm.from; lastTo = lm.to; }
+  var moveSet = {}, capSet = {};
+  for (var t = 0; t < targets.length; t++) {
+    moveSet[targets[t].to] = true;
+    if (targets[t].captured !== 0 || (targets[t].flag & 0xF) === ChessEngine.F_EP) capSet[targets[t].to] = true;
+  }
+  var checkSq = -1;
+  if (ChessEngine.inCheck(state, state.turn)) checkSq = ChessEngine.findKing(state.board, state.turn);
+  for (var i = 0; i < 64; i++) {
+    var r = i >> 3, c = i & 7;
+    var base = ((r + c) % 2 === 0) ? COL_DARK_SQ : COL_LIGHT_SQ; // a1 (0,0) sötét
+    var cc = base;
+    if (i === lastFrom || i === lastTo) cc = mix(cc, COL_LAST, 0.30);
+    if (moveSet[i]) cc = mix(cc, capSet[i] ? COL_CAP : COL_MOVE, capSet[i] ? 0.5 : 0.45);
+    if (i === selected) cc = mix(cc, COL_SEL, 0.55);
+    if (i === checkSq) cc = mix(cc, COL_CHK, 0.65);
+    for (var v = 0; v < 6; v++) { var idx = (i * 6 + v) * 3; col[idx] = cc[0]; col[idx + 1] = cc[1]; col[idx + 2] = cc[2]; }
+  }
+  gl.bindBuffer(gl.ARRAY_BUFFER, MESH.squares.colBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(col), gl.DYNAMIC_DRAW);
+}
+
+// --- Játékkezelés ---
+function newGame() {
+  state = ChessEngine.newState();
+  moveHist = [];
+  repMap = {};
+  repMap[ChessEngine.positionKey(state)] = 1;
+  selected = -1; targets = [];
+  aiSeq++; // függő AI-kör érvényesítése
+  gameOver = false; busy = false; statusNote = '';
+  pendingPromo = null; hidePromo();
+  piecesDirty = true; colorsDirty = true;
+  updateStatus(); updateMoveList();
+}
+
+function selectSquare(i) {
+  selected = i;
+  targets = ChessEngine.legalMoves(state).filter(function (m) { return m.from === i; });
+  colorsDirty = true;
+}
+function clearSelection() { selected = -1; targets = []; colorsDirty = true; }
+
+function onPick(r, c) {
+  if (gameOver || busy || pendingPromo) return;
+  if (mode === 'hva' && state.turn === aiColor) return; // nem emberi kör
+  var i = r * 8 + c;
+  var piece = state.board[i];
+  if (selected === -1) {
+    if (piece !== 0 && ChessEngine.colorOf(piece) === state.turn) selectSquare(i);
+    return;
+  }
+  var mv = targets.filter(function (m) { return m.to === i; });
+  if (mv.length === 1) { doMove(mv[0]); return; }
+  if (mv.length > 1) { // promóció: több lehetőség ugyanarra a mezőre
+    pendingPromo = { from: mv[0].from, to: mv[0].to };
+    showPromo();
+    return;
+  }
+  if (piece !== 0 && ChessEngine.colorOf(piece) === state.turn) selectSquare(i);
+  else clearSelection();
+}
+
+function doMove(move) {
+  var san = ChessEngine.moveToSan(state, move);
+  var undo = ChessEngine.makeMove(state, move);
+  var key = ChessEngine.positionKey(state);
+  repMap[key] = (repMap[key] || 0) + 1;
+  moveHist.push({ move: move, undo: undo, san: san, keyAfter: key });
+  selected = -1; targets = [];
+  piecesDirty = true; colorsDirty = true;
+  updateStatus(); updateMoveList();
+  if (!gameOver && mode === 'hva' && state.turn === aiColor) triggerAI();
+}
+
+function undoMove() {
+  if (busy || moveHist.length === 0) return;
+  hidePromo(); pendingPromo = null;
+  do {
+    var entry = moveHist.pop();
+    if (repMap[entry.keyAfter]) repMap[entry.keyAfter]--;
+    ChessEngine.unmakeMove(state, entry.move, entry.undo);
+  } while (mode === 'hva' && state.turn !== 0 && moveHist.length > 0);
+  selected = -1; targets = [];
+  piecesDirty = true; colorsDirty = true;
+  updateStatus(); updateMoveList();
+}
+
+function setMode(m) {
+  aiSeq++; // függő AI-kör érvényesítése, busy/statusNote tisztul
+  busy = false; statusNote = '';
+  mode = m;
+  btnMode.textContent = (m === 'hvh') ? 'Mód: Ember-ember' : 'Mód: Ember-gép';
+  if (m === 'hva' && !gameOver && state.turn === aiColor) triggerAI();
+}
+
+function triggerAI() {
+  if (busy) return;
+  busy = true;
+  var mySeq = aiSeq;
+  statusNote = 'Gép gondolkodik...';
+  updateStatus();
+  setTimeout(function () {
+    if (mySeq !== aiSeq) return; // érvénytelenítették (newGame/setMode): semmit nem módosít
+    var res = null;
+    try { res = AI.bestMove(state, aiDepth); } catch (e) { res = null; }
+    busy = false; statusNote = '';
+    if (res && res.move) { doMove(res.move); }
+    else { updateStatus(); }
+  }, 30);
+}
+
+function updateStatus() {
+  var key = ChessEngine.positionKey(state);
+  var rep = repMap[key] || 0;
+  var st = ChessEngine.status(state, rep);
+  var turnName = (state.turn === 0) ? 'Fehér' : 'Fekete';
+  var msg = '', cls = '';
+  gameOver = false;
+  if (st === 'checkmate') { gameOver = true; cls = 'over'; msg = 'Sakk-matt! ' + ((state.turn === 0) ? 'Fekete' : 'Fehér') + ' nyert.'; }
+  else if (st === 'stalemate') { gameOver = true; cls = 'over'; msg = 'Döntetlen: patt (nincs lépés).'; }
+  else if (st === 'draw50') { gameOver = true; cls = 'over'; msg = 'Döntetlen: 50 lépés szabály.'; }
+  else if (st === 'drawrepetition') { gameOver = true; cls = 'over'; msg = 'Döntetlen: háromszori ismétlés.'; }
+  else if (st === 'check') { cls = 'check'; msg = 'Sakk! ' + turnName + ' lép.'; }
+  else { msg = turnName + ' lép.'; }
+  if (statusNote) msg += ' ' + statusNote;
+  statusEl.textContent = msg;
+  statusEl.className = cls;
+}
+
+function updateMoveList() {
+  var html = '';
+  for (var i = 0; i < moveHist.length; i += 2) {
+    var num = (i / 2) + 1;
+    var w = moveHist[i] ? moveHist[i].san : '';
+    var b = moveHist[i + 1] ? moveHist[i + 1].san : '';
+    html += '<div class="mrow"><span class="num">' + num + '.</span><span class="w">' + w + '</span><span class="b">' + b + '</span></div>';
+  }
+  movesEl.innerHTML = html;
+  movesEl.scrollTop = movesEl.scrollHeight;
+}
+
+function showPromo() { promoEl.classList.add('show'); }
+function hidePromo() { promoEl.classList.remove('show'); }
+function finishPromo(type) {
+  if (!pendingPromo) return;
+  var mv = null;
+  for (var i = 0; i < targets.length; i++) {
+    if (targets[i].from === pendingPromo.from && targets[i].to === pendingPromo.to && targets[i].promo === type) { mv = targets[i]; break; }
+  }
+  pendingPromo = null; hidePromo();
+  if (mv) doMove(mv); else clearSelection();
+}
+
+function handleClick(cx, cy) {
+  var rect = canvas.getBoundingClientRect();
+  var dpr = window.devicePixelRatio || 1;
+  var px = (cx - rect.left) * dpr, py = (cy - rect.top) * dpr;
+  var W = canvas.width, H = canvas.height, aspect = W / Math.max(1, H);
+  var eye = M3D.orbitEye(camera.target, camera.yaw, camera.pitch, camera.dist);
+  var basis = M3D.cameraBasis(eye, camera.target);
+  var pick = M3D.pickSquare(eye, basis, FOV, aspect, px, py, W, H);
+  if (pick) onPick(pick.r, pick.c);
+}
+
+function renderLoop() {
+  if (piecesDirty) { rebuildPieces(); piecesDirty = false; }
+  if (colorsDirty) { rebuildBoardColors(); colorsDirty = false; }
+  render();
+  requestAnimationFrame(renderLoop);
+}
+
+function init() {
+  canvas = document.getElementById('gl');
+  statusEl = document.getElementById('status');
+  movesEl = document.getElementById('moves');
+  promoEl = document.getElementById('promo');
+  btnNew = document.getElementById('btnNew');
+  btnUndo = document.getElementById('btnUndo');
+  btnMode = document.getElementById('btnMode');
+  selDepth = document.getElementById('selDepth');
+
+  try {
+    gl = canvas.getContext('webgl', { antialias: true }) || canvas.getContext('experimental-webgl', { antialias: true });
+  } catch (e) { gl = null; }
+  if (!gl) {
+    var err = document.getElementById('err');
+    err.style.display = 'flex';
+    err.textContent = 'A WebGL nem érhető el ebben a böngészőben. A 3D megjelenítés WebGL-t igényel.';
+    return;
+  }
+
+  PIECE_MESH = {};
+  [ChessEngine.PAWN, ChessEngine.KNIGHT, ChessEngine.BISHOP, ChessEngine.ROOK, ChessEngine.QUEEN, ChessEngine.KING].forEach(function (t) {
+    PIECE_MESH[t] = buildPiece(t);
+  });
+  initGL();
+
+  btnNew.addEventListener('click', function () { newGame(); });
+  btnUndo.addEventListener('click', function () { undoMove(); });
+  btnMode.addEventListener('click', function () { setMode(mode === 'hvh' ? 'hva' : 'hvh'); });
+  selDepth.addEventListener('change', function () { aiDepth = parseInt(selDepth.value, 10) || 3; });
+
+  var pbtns = promoEl.querySelectorAll('button[data-p]');
+  for (var i = 0; i < pbtns.length; i++) {
+    (function (btn) {
+      btn.addEventListener('click', function () { finishPromo(parseInt(btn.getAttribute('data-p'), 10)); });
+    })(pbtns[i]);
+  }
+  document.getElementById('promoCancel').addEventListener('click', function () {
+    pendingPromo = null; hidePromo(); clearSelection();
+  });
+
+  canvas.addEventListener('mousedown', function (e) {
+    mouseDown = true; dragging = false; lastX = downX = e.clientX; lastY = downY = e.clientY;
+  });
+  window.addEventListener('mousemove', function (e) {
+    if (!mouseDown) return;
+    var dx = e.clientX - lastX, dy = e.clientY - lastY;
+    lastX = e.clientX; lastY = e.clientY;
+    if (Math.abs(e.clientX - downX) + Math.abs(e.clientY - downY) > 5) dragging = true;
+    if (dragging) { camera.yaw -= dx * 0.008; camera.pitch = clamp(camera.pitch + dy * 0.008, 0.12, 1.5); }
+  });
+  window.addEventListener('mouseup', function (e) {
+    if (mouseDown && !dragging) handleClick(e.clientX, e.clientY);
+    mouseDown = false; dragging = false;
+  });
+  canvas.addEventListener('wheel', function (e) {
+    e.preventDefault();
+    camera.dist = clamp(camera.dist * (1 + e.deltaY * 0.0012), 6, 26);
+  }, { passive: false });
+
+  canvas.addEventListener('touchstart', function (e) {
+    e.preventDefault();
+    if (e.touches.length === 1) {
+      touchMode = 'rotate'; touchStartX = e.touches[0].clientX; touchStartY = e.touches[0].clientY;
+      lastX = touchStartX; lastY = touchStartY; touchMoved = false;
+    } else if (e.touches.length === 2) {
+      touchMode = 'pinch';
+      var dx = e.touches[0].clientX - e.touches[1].clientX, dy = e.touches[0].clientY - e.touches[1].clientY;
+      pinchDist = Math.sqrt(dx * dx + dy * dy);
+    }
+  }, { passive: false });
+  canvas.addEventListener('touchmove', function (e) {
+    e.preventDefault();
+    if (touchMode === 'rotate' && e.touches.length === 1) {
+      var dx = e.touches[0].clientX - lastX, dy = e.touches[0].clientY - lastY;
+      lastX = e.touches[0].clientX; lastY = e.touches[0].clientY;
+      if (Math.abs(e.touches[0].clientX - touchStartX) + Math.abs(e.touches[0].clientY - touchStartY) > 8) touchMoved = true;
+      camera.yaw -= dx * 0.008; camera.pitch = clamp(camera.pitch + dy * 0.008, 0.12, 1.5);
+    } else if (touchMode === 'pinch' && e.touches.length === 2) {
+      var dx2 = e.touches[0].clientX - e.touches[1].clientX, dy2 = e.touches[0].clientY - e.touches[1].clientY;
+      var d = Math.sqrt(dx2 * dx2 + dy2 * dy2);
+      if (pinchDist > 0) camera.dist = clamp(camera.dist * pinchDist / d, 6, 26);
+      pinchDist = d;
+    }
+  }, { passive: false });
+  canvas.addEventListener('touchend', function (e) {
+    e.preventDefault();
+    if (touchMode === 'rotate' && !touchMoved && e.changedTouches && e.changedTouches.length === 1) {
+      handleClick(e.changedTouches[0].clientX, e.changedTouches[0].clientY);
+    }
+    if (e.touches.length === 0) touchMode = null;
+  }, { passive: false });
+
+  window.addEventListener('resize', function () { resize(); });
+
+  newGame();
+  resize();
+  requestAnimationFrame(renderLoop);
+}
+
+// Inicializálás csak böngészőben (node-tesztben a document nincs definiálva).
+if (typeof document !== 'undefined' && document.getElementById) {
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+}</script>
+</body>
+</html>

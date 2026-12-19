@@ -1,3 +1,4 @@
+import { teamFlags } from '../../scripts/lib/local-team.mjs'
 import { mainLocalModel } from './main-local-model.js'
 import { tmuxStderr } from './tmux-stderr.js'
 import { writeMainExtraPluginsSettings } from './main-extra-plugins-settings.js'
@@ -1327,7 +1328,7 @@ export function buildMainSessionRespawnCmd(opts: {
     // one inert shell word. See model-id-injection.test.ts.
     ...(opts.model && !opts.customProviderEnv ? ['--model', shSingleQuote(opts.model)] : []),
     // Parity with channels.sh/channel-watchdog.sh: without it every recovery respawn drops AGENT_DISALLOWED_TOOLS.
-    ...[(opts.disallowedTools ?? disallowedToolsFlag()).trim()].filter(Boolean),
+    ...[(opts.disallowedTools ?? disallowedToolsFlag()).trim(), teamFlags(MAIN_AGENT_ID).trim()].filter(Boolean),
     ...(channelsList.length > 0 ? [['--channels', ...channelsList].join(' ')] : []),
   ].join(' ')
 }

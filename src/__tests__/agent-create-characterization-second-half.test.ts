@@ -25,6 +25,8 @@ const h = vi.hoisted(() => ({
 h.agentsRoot = mkdtempSync(join(tmpdir(), 'agent-create-char2-'))
 afterAll(() => { rmSync(h.agentsRoot, { recursive: true, force: true }) })
 
+// Avoid loading the real process manager via the unrelated fallback route before the test doubles.
+vi.mock('../web/local-fallback.js', () => ({}))
 vi.mock('../web/agent-scaffold.js', async (orig) => ({
   ...(await orig<typeof import('../web/agent-scaffold.js')>()),
   scaffoldAgentDir: (name: string) => { mkdirSync(join(h.agentsRoot, name), { recursive: true }) },

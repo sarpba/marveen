@@ -497,6 +497,10 @@ run_guard() {
     # shellcheck disable=SC2086
     SETTINGS_FLAG="$(main_extra_settings_flag "$INSTALL_DIR" "$_primary_id" $_extra)"
     SETTINGS_FLAG="${SETTINGS_FLAG}$(main_disallowed_tools_flag "$INSTALL_DIR")"
+    if [ -f "$INSTALL_DIR/store/local-team.json" ]; then
+      TEAM_FLAGS="$(node "$INSTALL_DIR/scripts/lib/local-team.mjs" "${_gz_main:-marveen}")" || return 1
+      SETTINGS_FLAG="${SETTINGS_FLAG}${TEAM_FLAGS}"
+    fi
   fi
 
   # CFGDIR686: the main-agent isolated-config decision belongs on EVERY respawn

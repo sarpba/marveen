@@ -40,7 +40,7 @@ describe('AGENT_DISALLOWED_TOOLS', () => {
 
   it('the sub-agent launch command carries the flag', () => {
     const src = readFileSync(join(__dirname, '../web/agent-process.ts'), 'utf8')
-    expect(src).toMatch(/--model \$\{shSingleQuote\(model\)\}\$\{disallowedToolsFlag\(\)\} \$\{channelFlag\}/)
+    expect(src).toContain('${modelFlag}${disallowedToolsFlag()}${teamFlags(name)} ${channelFlag}')
   })
 
   it('every main-agent shell launcher appends it', () => {
