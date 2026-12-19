@@ -33,7 +33,8 @@
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { homedir } from 'node:os'
-import { readMainModelChoice, strataShellEnv } from './lib/maya.mjs'
+import { localModelShellEnv, readMainModelChoice, resolveMainModelChoice } from './lib/maya.mjs'
+import { mainCapacityAgent } from './lib/model-capacity-route.mjs'
 import { existsSync, readFileSync, writeFileSync, renameSync, writeSync } from 'node:fs'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
@@ -54,8 +55,10 @@ const projectRoot = join(__dirname, '..')
 // before the rename and not yet restarted sends it (runCustomProviderHelper). No caller in this tree sends it.
 const CONTRACT_FD = process.env.MARVEEN_CONTRACT_FD === '3' || process.env.MARVEEN_PREFIX_FD === '3' ? 3 : 1
 
-if (readMainModelChoice() === 'strata') {
-  writeSync(CONTRACT_FD, strataShellEnv + ' && ')
+const mainChoice = readMainModelChoice()
+if (mainChoice !== 'install') {
+  writeSync(CONTRACT_FD, localModelShellEnv(resolveMainModelChoice(mainChoice),
+    CONTRACT_FD === 3 ? mainCapacityAgent() : undefined) + ' && ')
   process.exit(0)
 }
 

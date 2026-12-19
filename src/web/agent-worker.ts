@@ -1,5 +1,4 @@
-import { isKnownMayaModel, mayaBaseUrl, mayaEnabled, mayaModel, mayaModelChoice, mayaShellEnv,
-  strataBaseUrl, strataModel, strataModelChoice, strataShellEnv } from '../../scripts/lib/maya.mjs'
+import { localModelShellEnv, mayaEnabled, resolveWorkerModelChoice } from '../../scripts/lib/maya.mjs'
 import { tmuxStderr } from './tmux-stderr.js'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, rmSync, readFileSync, writeFileSync, readdirSync, lstatSync, symlinkSync, realpathSync } from 'node:fs'
@@ -132,15 +131,9 @@ export function resolveWorkerModel(i: WorkerModelInputs): WorkerModelDecision {
   return { model: i.launchableDefault(), source: 'default', unlaunchable: null }
 }
 
-export function resolveWorkerLocalModel(override: string | null, maya: boolean) {
-  if (override === strataModelChoice) {
-    return { provider: 'strata' as const, model: strataModel, baseUrl: strataBaseUrl, env: strataShellEnv, ignored: false }
-  }
-  const explicitMaya = override === mayaModelChoice || (override !== null && isKnownMayaModel(override))
-  if (maya || explicitMaya) {
-    return { provider: 'maya' as const, model: mayaModel, baseUrl: mayaBaseUrl, env: mayaShellEnv, ignored: !!override && !explicitMaya }
-  }
-  return null
+export function resolveWorkerLocalModel(override: string | null, maya: boolean, capacityAgent?: string) {
+  const selection = resolveWorkerModelChoice(override, maya)
+  return selection ? { ...selection, env: localModelShellEnv(selection, capacityAgent) } : null
 }
 
 // WORKERMODELFAST1109: the fast session's own model. Order: the process env (a
@@ -899,13 +892,13 @@ function startWorkerSessionFor(ctx: WorkerCtx): boolean {
     return false
   }
   const override = workerOverride(ctx)
-  const selectedLocal = resolveWorkerLocalModel(override, mayaEnabled)
+  const selectedLocal = resolveWorkerLocalModel(override, mayaEnabled, 'worker')
   const inheritedProviderId = override ? null : readAgentCustomProvider(MAIN_AGENT_ID)
   const inheritedProvider = inheritedProviderId ? loadCustomProvider(inheritedProviderId) : null
   const modelRevision = inheritedProvider
     ? workerModelRevision(inheritedProvider.id, readAgentModel(MAIN_AGENT_ID), inheritedProvider.baseUrl)
     : selectedLocal
-      ? workerModelRevision(selectedLocal.provider, selectedLocal.model, selectedLocal.baseUrl)
+      ? workerModelRevision(selectedLocal.provider, selectedLocal.model, selectedLocal.baseUrl + (process.platform === 'linux' ? '#capacity' : ''))
       : workerModelRevision('anthropic', override ?? DEFAULT_AGENT_MODEL, '')
   if (workerSessionExists(ctx)) {
     if (workerHasRevision(ctx, modelRevision)) return true

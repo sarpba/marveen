@@ -64,6 +64,8 @@ cp -r "$INSTALL_DIR/dist" "$root/dist"
 mkdir -p "$root/scripts/lib"
 cp "$REAL_HELPER" "$root/scripts/main-agent-custom-provider.mjs"
 cp "$INSTALL_DIR/scripts/lib/maya.mjs" "$root/scripts/lib/maya.mjs"
+cp "$INSTALL_DIR/scripts/lib/model-id.mjs" "$root/scripts/lib/model-id.mjs"
+cp "$INSTALL_DIR/scripts/lib/model-capacity-route.mjs" "$root/scripts/lib/model-capacity-route.mjs"
 
 # Explicit MAIN_AGENT_ID so the test never depends on the real .env.
 TEST_AGENT="testprovider"
@@ -122,6 +124,14 @@ if [ "$GOT_RC" -eq 0 ] && [[ "$GOT_OUT" == *"ANTHROPIC_BASE_URL='http://localhos
 else
   fail "Strata selection" "Strata environment" "exit=$GOT_RC, stdout='$GOT_OUT'"
 fi
+printf '%s\n' '{"STRATA_BASE_URL":"https://strata.example.test:8443/service/"}' > "$root/store/config-overrides.json"
+run '{"customProvider":"ghost"}' ''
+if [ "$GOT_RC" -eq 0 ] && [[ "$GOT_OUT" == *"ANTHROPIC_BASE_URL='https://strata.example.test:8443/service'"* ]]; then
+  pass "Strata launch uses the dashboard override, including the path prefix"
+else
+  fail "Strata endpoint override" "configured path prefix" "exit=$GOT_RC, stdout='$GOT_OUT'"
+fi
+rm "$root/store/config-overrides.json"
 rm "$root/store/main-local-model.json"
 
 # 2. customProvider set but provider not in store -> exit 1, empty stdout

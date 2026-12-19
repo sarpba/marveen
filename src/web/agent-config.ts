@@ -1,4 +1,5 @@
-import { isKnownMayaModel, localModelFor, mayaEnabled, mayaFixedModelPrefix, mayaModel, mayaModelChoice } from '../../scripts/lib/maya.mjs'
+import { isKnownMayaModel, localModelFor, mayaEnabled, mayaFixedModelPrefix, mayaModel, mayaModelChoice, resolveLocalModelChoice, strataModel } from '../../scripts/lib/maya.mjs'
+import { explicitModelChoice, legacyModelProvider, type BuiltInModelProvider } from './model-provider.js'
 import { validateAgentEngine, resolveAgentEngine, resolveCodexConfigDir, resolveCodexIdentity, resolveCodexSandbox, type AgentEngineConfig, type CodexSandboxProfile } from './agent-engine.js'
 import { readFileSync, existsSync, readdirSync, statSync, lstatSync, realpathSync } from 'node:fs'
 import { join, resolve, sep } from 'node:path'
@@ -16,7 +17,6 @@ import { isValidModelId, InvalidModelIdError } from '../model-id.js'
 import {
   resolveAgentModelFromConfig,
   validateModelProfileMap,
-  type AgentModelConfig,
   type ModelProfileMapState,
   type ModelResolution,
 } from '../model-profiles.js'
@@ -175,19 +175,23 @@ export function invalidateModelProfileMapCache(): void {
 // Full resolution result, for callers that need to show or log WHY an agent is
 // on a given model (the /api/agents payload, the profile canary).
 export interface AgentModelResolution extends ModelResolution {
-  provider?: 'maya' | 'claude'
+  provider?: BuiltInModelProvider
   choice?: string
   launchError?: string
 }
 
 export function resolveAgentModelDetailed(name: string): AgentModelResolution {
   const configPath = join(agentDir(name), 'agent-config.json')
-  let config: AgentModelConfig & { modelProvider?: unknown; modelMode?: unknown; engine?: unknown }
+  let config: Record<string, unknown>
   try {
     config = JSON.parse(readFileOr(configPath, '{}')) ?? {}
   } catch {
     return { model: DEFAULT_MODEL, source: 'default' }
   }
+  return resolveSavedAgentModel(name, config)
+}
+
+export function resolveSavedAgentModel(name: string, config: Record<string, unknown>): AgentModelResolution {
   const isCustom = typeof config.customProvider === 'string' && config.customProvider.trim() !== ''
   const resolved = resolveAgentModelFromConfig(config, readModelProfileMap(), DEFAULT_MODEL, isCustom ? id => id : resolveModelId)
   if (isCustom || config.engine === 'codex') return resolved
@@ -195,15 +199,25 @@ export function resolveAgentModelDetailed(name: string): AgentModelResolution {
     if (resolved.source === 'explicit_model' && resolved.model.startsWith('claude-')) return { ...resolved, provider: 'claude' }
     return { ...resolved, launchError: `Agent "${name}": the saved model does not match the Claude provider. Select a model in the agent settings.` }
   }
-  if (config.modelProvider === 'maya') {
-    const inherits = config.modelMode === 'inherit'
-    const model = inherits ? mayaModel : config.model
-    if (!isValidModelId(model)) {
-      return { ...resolved, launchError: `Agent "${name}": invalid Maya model. Select a model in the agent settings.` }
+  if (config.modelProvider === 'maya' || config.modelProvider === 'strata') {
+    const local = resolveLocalModelChoice(config.model, { provider: config.modelProvider, mode: config.modelMode })
+    if (local && (local.provider === 'maya' || config.modelMode === 'fixed' || local.model === strataModel)) {
+      return { ...resolved, model: local.model, provider: local.provider, choice: local.choice }
     }
-    return { ...resolved, model, provider: 'maya', choice: inherits ? mayaModelChoice : mayaFixedModelPrefix + model }
+    return { ...resolved, launchError: `Agent "${name}": invalid ${config.modelProvider} model. Select a model in the agent settings.` }
   }
-  if (!mayaEnabled && (isKnownMayaModel(resolved.model) || resolved.model === mayaModelChoice || resolved.model.startsWith(mayaFixedModelPrefix))) {
+  if (config.modelProvider === 'ollama' || config.modelProvider === 'openrouter'
+      || config.modelProvider === 'deepseek' || config.modelProvider === 'minimax') {
+    if (resolved.source === 'explicit_model' && isValidModelId(resolved.model)) return { ...resolved, provider: config.modelProvider }
+    return { ...resolved, launchError: `Agent "${name}": invalid saved model for ${config.modelProvider}. Select a model in the agent settings.` }
+  }
+  const localChoice = resolveLocalModelChoice(resolved.model)
+  if (localChoice) return { ...resolved, model: localChoice.model, provider: localChoice.provider, choice: localChoice.choice }
+  if (hasLocalModelChoice(resolved.model)) {
+    const type = resolved.model.startsWith('strata:') ? 'unknown Strata' : 'invalid Maya'
+    return { ...resolved, launchError: `Agent "${name}": ${type} model. Select a model in the agent settings.` }
+  }
+  if (!mayaEnabled && isKnownMayaModel(resolved.model)) {
     return { ...resolved, launchError: `Agent "${name}": the saved model may belong to Maya. Select Maya or explicitly configure another provider in the agent settings.` }
   }
   // Existing Claude profiles follow the install default until the operator saves a provider choice.
@@ -213,9 +227,7 @@ export function resolveAgentModelDetailed(name: string): AgentModelResolution {
     : { ...resolved, model }
 }
 
-// Unchanged contract: the concrete model id this agent runs on. For every
-// config that names a `model` -- which is all of them today -- this returns
-// byte-identically what it returned before Block B existed.
+// The concrete model id this agent runs on.
 export function readAgentModel(name: string): string {
   return resolveAgentModelDetailed(name).model
 }
@@ -232,12 +244,20 @@ export function writeAgentModelProfile(name: string, profile: string | null): vo
   atomicWriteFileSync(configPath, JSON.stringify(config, null, 2))
 }
 
+function hasLocalModelChoice(model: string): boolean {
+  return model === mayaModelChoice || model.startsWith(mayaFixedModelPrefix) || model.startsWith('strata:')
+}
+
 /** Provider-qualified picker values encode the choice without changing the model ID sent to a provider. */
 export function validAgentModelChoice(model: unknown, customProvider: string | null): model is string {
   if (typeof model !== 'string') return false
   if (!customProvider) {
-    if (model === mayaModelChoice) return isValidModelId(mayaModel)
-    if (model.startsWith(mayaFixedModelPrefix)) return isValidModelId(model.slice(mayaFixedModelPrefix.length))
+    if (hasLocalModelChoice(model)) return resolveLocalModelChoice(model) !== null
+    const explicit = explicitModelChoice(model)
+    if (explicit) {
+      const id = explicit.provider === 'claude' ? resolveModelId(explicit.model) : explicit.model
+      return isValidModelId(id) && (explicit.provider !== 'claude' || id.startsWith('claude-'))
+    }
   }
   return isValidModelId(model)
 }
@@ -253,20 +273,34 @@ export function resolveNewAgentModel(raw: string | undefined, defaultModel: stri
 export function writeAgentModel(name: string, model: string, provider?: string | null, engine?: string): void {
   const configPath = join(agentDir(name), 'agent-config.json')
   const config = readJsonObjectForWrite(configPath)
+  atomicWriteFileSync(configPath, JSON.stringify(withAgentModelChoice(config, model, provider, engine), null, 2))
+}
+
+export function withAgentModelChoice(
+  current: Record<string, unknown>, model: string, provider?: string | null, engine?: string,
+): Record<string, unknown> {
+  const config = { ...current }
   const nextProvider = provider === undefined ? config.customProvider : provider
   const customProvider = typeof nextProvider === 'string' && nextProvider.trim() ? nextProvider.trim() : null
   if (!validAgentModelChoice(model, customProvider)) throw new InvalidModelIdError(model)
   const builtIn = (engine ?? config.engine) !== 'codex' && !customProvider
-  const fixedMaya = builtIn && (model.startsWith(mayaFixedModelPrefix) || (mayaEnabled && model === mayaModel))
   const resolvedId = builtIn ? resolveModelId(model) : model
-  // In Maya mode older clients still send Claude aliases for local agents.
-  const inheritsMaya = builtIn && !fixedMaya && (model === mayaModelChoice || (mayaEnabled && localModelFor(resolvedId) === mayaModel))
-  if (inheritsMaya || fixedMaya) {
-    config.modelProvider = 'maya'
-    config.modelMode = inheritsMaya ? 'inherit' : 'fixed'
-    config.model = inheritsMaya ? mayaModel : model.startsWith(mayaFixedModelPrefix) ? model.slice(mayaFixedModelPrefix.length) : model
+  const explicit = builtIn ? explicitModelChoice(model) : null
+  let local = builtIn && !explicit ? resolveLocalModelChoice(model) : null
+  // In Maya mode older clients still send unqualified Claude aliases for local agents.
+  if (builtIn && !explicit && !local && mayaEnabled && localModelFor(resolvedId) === mayaModel) {
+    local = model === mayaModel ? resolveLocalModelChoice(model, { provider: 'maya' }) : resolveLocalModelChoice(mayaModelChoice)
+  }
+  if (explicit) {
+    config.modelProvider = explicit.provider
+    config.model = explicit.provider === 'claude' ? resolveModelId(explicit.model) : explicit.model
+    delete config.modelMode
+  } else if (local) {
+    config.modelProvider = local.provider
+    config.modelMode = local.mode
+    config.model = local.model
   } else {
-    if (builtIn && resolvedId.startsWith('claude-')) config.modelProvider = 'claude'
+    if (builtIn) config.modelProvider = legacyModelProvider(resolvedId)
     else delete config.modelProvider
     delete config.modelMode
     config.model = model
@@ -275,7 +309,7 @@ export function writeAgentModel(name: string, model: string, provider?: string |
     if (customProvider) config.customProvider = customProvider
     else delete config.customProvider
   }
-  atomicWriteFileSync(configPath, JSON.stringify(config, null, 2))
+  return config
 }
 
 export function readAgentDisplayName(name: string): string {

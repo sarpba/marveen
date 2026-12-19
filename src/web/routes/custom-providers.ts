@@ -11,6 +11,7 @@ import {
 import type { RouteContext } from './types.js'
 import { mayActAsOwner, refuseOwner } from './auth.js'
 import { listAllAgentNames, readAgentCustomProvider } from '../agent-config.js'
+import { checksModelDestination, modelDestinationWarning } from '../model-destination.js'
 
 // The agents whose agent-config.json names each provider, hidden workers included: an agent whose provider is
 // deleted no longer starts ("Custom provider ... not found"), so the delete question names them.
@@ -73,6 +74,8 @@ export async function tryHandleCustomProviders(ctx: RouteContext): Promise<boole
       vaultKey: d.vaultKey === null || d.vaultKey === undefined ? null : String(d.vaultKey).trim() || null,
     }
 
+    if (checksModelDestination(ctx) && providerUsers().has(def.id)
+        && modelDestinationWarning(ctx, loadCustomProvider(def.id)?.baseUrl ?? null, def.baseUrl)) return true
     saveCustomProvider(def)
     json(res, { ok: true, provider: def })
     return true

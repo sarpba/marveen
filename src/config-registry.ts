@@ -1,4 +1,6 @@
-import { mayaEnabled, mayaModel, mayaModelChoice, strataModelChoice } from '../scripts/lib/maya.mjs'
+import {
+  localModelEndpointDefaults, mayaEnabled, mayaModel, mayaModelChoice, normalizeLocalModelEndpoint, resolveLocalModelChoice, strataModelChoice,
+} from '../scripts/lib/maya.mjs'
 import { homedir } from 'node:os'
 import { CLAUDE_CONFIG_DIR_ALLOWED, expandAndValidateConfigDir, hasParentTraversal } from './config-dir-path.js'
 import { alertChatFormatError, alertChatProviderOf, OWNER_ALERT_CHAT_KEY } from './alert-chat-format.js'
@@ -1665,6 +1667,27 @@ export const SETTINGS_REGISTRY: SettingDefinition[] = [
     secret: false,
     requiresRestart: true,
   },
+  ...(['MAYA_BASE_URL', 'STRATA_BASE_URL'] as const).map((key): SettingDefinition => ({
+    key,
+    type: 'string',
+    default: localModelEndpointDefaults[key],
+    description: `A ${key === 'MAYA_BASE_URL' ? 'Maya' : 'Strata'} szolgáltatás teljes HTTP(S) alapcíme, opcionális porttal és útvonal-előtaggal. Az API útvonalát a Marveen fűzi hozzá.`,
+    module: 'agents',
+    secret: false,
+    requiresRestart: true,
+    ownerGated: true,
+    validate: value => normalizeLocalModelEndpoint(value) ? null : 'Teljes HTTP(S) alapcímet adj meg hitelesítő adat, lekérdezés és töredék nélkül.',
+  })),
+  ...([
+    ['MAYA_MAX_CONCURRENT', 1, 1, 32, 'Egyidejű modellkérések száma a Maya végpontján.'],
+    ['STRATA_MAX_CONCURRENT', 1, 1, 32, 'Egyidejű modellkérések száma a Strata végpontján.'],
+    ['MODEL_AGENT_MAX_CONCURRENT', 1, 1, 16, 'Egy ágens egyidejű Maya- és Strata-kéréseinek közös korlátja.'],
+    ['MODEL_CAPACITY_QUEUE_TIMEOUT_SEC', 120, 1, 240, 'Modellkapacitásra várakozás időkorlátja másodpercben.'],
+    ['MODEL_CAPACITY_RUN_TIMEOUT_SEC', 900, 1, 3600, 'Egy továbbított modellkérés időkorlátja másodpercben.'],
+  ] as const).map(([key, defaultValue, min, max, description]): SettingDefinition => ({
+    key, type: 'int', default: defaultValue, min, max, description,
+    module: 'agents', secret: false, requiresRestart: false, ownerGated: true,
+  })),
   {
     key: 'DEFAULT_AGENT_MODEL',
     type: 'string',
@@ -1804,7 +1827,8 @@ export interface SettingValidationResult {
 export function validateSettingValue(def: SettingDefinition, raw: unknown): SettingValidationResult {
   if (def.valueSet && def.valueSet.length > 0) {
     const str = String(raw)
-    if (!def.valueSet.includes(str)) {
+    const localModel = def.key === 'MARVEEN_WORKER_MODEL_FAST' && resolveLocalModelChoice(str)
+    if (!def.valueSet.includes(str) && !localModel) {
       return { ok: false, error: `Érvénytelen érték. Megengedett: ${def.valueSet.join(', ')}` }
     }
     return { ok: true, value: str }

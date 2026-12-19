@@ -1520,7 +1520,7 @@ EOF_MA
   unset _cfg_raw _cfg_line _cfg_mode _cfg_dir
 fi
 if [ -z "$CUSTOM_PROVIDER_ENV" ]; then
-  _maya_env="$(node "$INSTALL_DIR/scripts/maya.mjs" --shell)" || exit 1
+  _maya_env="$(node "$INSTALL_DIR/scripts/maya.mjs" --managed-shell)" || exit 1
   if [ -n "$_maya_env" ]; then
     CUSTOM_PROVIDER_ENV="$_maya_env && "
     MODEL_FLAG=""

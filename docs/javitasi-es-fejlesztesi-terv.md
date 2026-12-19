@@ -28,8 +28,8 @@ A javítások becslése **7–12**, a fejlesztéseké **8–15 fejlesztői nap**
 
 - [x] A telepítésben ismert Maya-azonosítóval rendelkező, szolgáltató megjelölése nélkül mentett ágens indítása Anthropic módban álljon meg. A hibaüzenet nevezze meg az ágenst és a javítható beállítást. Az ellenőrzés előzze meg a futó munkamenet leállítását.
 - [x] Az új Maya-választásoknál külön tároljuk a szolgáltatót, a modellazonosítót és a választás módját. A Maya alapértelmezését öröklő ágens követi a `MAYA_MODEL` változását. A rögzített modell és az egyedi szolgáltatótól kapott azonosító megmarad.
-- [ ] A dashboard az összes szolgáltatónál jelezze, ha a mentés helyi végpontról külsőre irányítja át az ágenst.
-- [ ] Készüljön írás nélküli migrációs előnézet. A régi `strata:` azonosítókat és a bizonyíthatóan helyi beállításokat egyértelműen rendeljük hozzá. Ha egy régi névről nem dönthető el, melyik szolgáltatóhoz tartozott, kérjünk választást az adott ágenshez. A már migrált fájlok ismételt futáskor maradjanak változatlanok.
+- [x] A dashboard a mentés előtt megmutatja a külső cél címét, ha a modellválasztás vagy egy szolgáltatói cím módosítása helyi végpontról külsőre irányítaná át az ágenst. Az ellenőrzés a beállított címet és a megfigyelhető futó munkamenetet veszi alapul. A modellnév és a szolgáltató külön tárolható.
+- [x] Az ágens beállításaiban és a `GET /api/models/migration-preview` végponton írás nélküli előnézet mutatja a régi modellbeállításokat. A támogatott `strata:` azonosítóhoz és az egyértelműen megjelölt Maya-beállításokhoz javaslat tartozik. A bizonytalan beállításokhoz a felületen szolgáltatót kell választani. A javaslat betöltése a választót tölti ki. A konfigurációt a külön mentés írja át.
 
 **Elfogadás.** Két külön folyamatban mentsünk, majd olvassunk vissza egy alágenst backendváltás után. A teszt ellenőrizze a ténylegesen előállított indítási környezetet is. A korábbi hibánál nulla külső kérés engedhető meg. Legyen külön eset két egymást követő `MAYA_MODEL`-váltásra, azonos modellnévre két szolgáltatónál és szándékosan választott külső szolgáltatóra.
 
@@ -80,15 +80,16 @@ A javítások becslése **7–12**, a fejlesztéseké **8–15 fejlesztői nap**
 
 ### F1 · Közös modellválasztás és dinamikus modelllista
 
-- [ ] A J1-ben bevezetett választást egy közös függvény fordítsa le szolgáltatóra, végpontra, modellazonosítóra és kontextusméretre. Használja a fő ágens, az alágens, a háttérmunkás, az SDK és a parancssori indító is. A telepítő fordítás előtt is elérje ezt a logikát.
-- [ ] A [modelllista](../src/web/routes/agents.ts) a beállított Maya- és Strata-végpontok `/v1/models` válaszát rövid időkorláttal, gyorsítótárazva kérje le. Maradjon kézi megadás és frissítés. Az Ollama és az egyedi szolgáltatók saját lekérdezési módja maradjon használható.
+- [x] A [közös feloldó](../scripts/lib/maya.mjs) a Maya- és Strata-választást szolgáltatóra, végpontra, modellazonosítóra és ismert kontextusméretre fordítja. A fő ágens, az alágens, a háttérmunkás, az SDK és a parancssori indító ezt használja. A Linux-telepítő fordítás előtt is eléri. Ismeretlen helyi modellhez a feloldó nem állít be kontextuskorlátot.
+- [x] A [modelllista](../src/web/routes/agents.ts) a két beállított végpont `/v1/models` válaszát 1,5 másodperces időkorláttal kéri le. A sikeres listát egy percig tárolja. A fő ágens és az alágensek felületén kézzel is megadható a modellazonosító, illetve kérhető azonnali frissítés. Az Ollama és az egyedi szolgáltatók saját lekérdezési módja továbbra is használható.
+- [x] A **Beállítások → Agents** lapon a `MAYA_BASE_URL` és a `STRATA_BASE_URL` teljes HTTP(S) alapcíme külön menthető. A mentett cím elsőbbséget élvez a környezetben megadott címmel szemben. A listafrissítés az új címet használja, a futó munkamenet az újraindításakor veszi át.
 
 **Elfogadás.** Két azonos nevű modell külön szolgáltatóként választható. Hibás vagy üres modelllista nem írhatja át a mentett választást. Ugyanahhoz a beállításhoz a hidegindítás, a kézi újraindítás és a felügyelő általi újraindítás azonos eredményt adjon.
 
 ### F2 · A modell állapota és mért teljesítménye
 
-- [ ] Az ágens adatlapján jelenjen meg a kiválasztott és az utoljára ténylegesen válaszoló modell, a végpont állapota, az utolsó mérés ideje és a kontextuskeret forrása. Használjuk az [aktív modell](../src/web/active-model.ts) és a [tokenhasználat](../src/web/token-usage.ts) meglévő adatait.
-- [ ] Külön mérjük a sorban töltött időt és a válaszidőt. Token/másodperc értéket csak ismert generálási időből és kimeneti tokenszámból számoljunk. A folyamatos ellenőrzés ne generáljon fizetős próbaüzeneteket. A naplóba ne kerüljön üzenetszöveg vagy hitelesítő adat.
+- [x] Az ágens áttekintőlapján szerepel a kiválasztott és az aktuális munkamenetben utoljára válaszoló modell, a végpont állapota, a mérések időpontja és a kontextuskeret forrása. Linuxon a válasz az [indítási folyamathoz kötött munkamenetből](../src/web/active-model.ts) olvasható ki. A Maya és a Strata állapotához a dashboard a modelllista gyorsítótárazott HTTP-ellenőrzését használja. A többi szolgáltatónál a megfigyelt válasz idejét jelzi.
+- [x] A kézbesítési sor idejét a címzett nyugtájával igazolt kézbesítésből, a válaszforduló idejét a CLI befejezési adatából számoljuk. A [tokenhasználattal](../src/web/token-usage.ts) közös kimeneti számlálóból csak akkor számolunk token/másodpercet, ha ugyanahhoz a válaszhoz a teljes generálási idő is elérhető. Az ellenőrzés nem küld próbaüzenetet, és a mérési adatok csak időpontokat, számlálókat, állapotokat és modellazonosítókat tartalmaznak.
 
 **Elfogadás.** A „nem elérhető”, „még nincs mérés” és „újraindításra vár” állapot elkülönül. Újraindítás után az első válaszig az előző munkamenet modellje nem jelenhet meg aktívként. A magyar és az angol felület ugyanazt az állapotot mutassa.
 
@@ -96,10 +97,11 @@ A javítások becslése **7–12**, a fejlesztéseké **8–15 fejlesztői nap**
 
 ### F3 · Közös kapacitáskorlát és ágensenkénti várólista
 
-- [ ] A Marveen által indított feladatoknál vezessünk be végpontonkénti közös és ágensenkénti párhuzamossági korlátot. A [munkamenetenkénti zárolás](../src/web/session-send-lock.ts) maradjon meg. A dashboard jelezze, mely közvetlen CLI-hívások esnek a korlátozás hatókörén kívül.
-- [ ] A várakozó ágensek felváltva kapjanak kapacitást. Legyen időkorlát, megszakítás, látható sorhossz és hiba utáni felszabadítás. A konkrét alapértékeket az F2 mérései alapján válasszuk ki.
+- [x] A helyi Linux-munkamenetekből, a háttérmunkásoktól és az SDK-ból induló Maya- és Strata-modellkérések a [közös kapacitássoron](../src/web/model-capacity.ts) mennek át. A helyet a modellválasz befejezéséig vagy a kapcsolat lezárásáig foglalják. A több modellkérést küldő válaszforduló az egyes kérésekkel áll sorba. A [munkamenetenkénti zárolás](../src/web/session-send-lock.ts) marad. A dashboard jelzi a közvetlen, távoli és más Linux-felhasználó alatt futó CLI hatókörét.
+- [x] A Maya és a Strata induló korlátja egy-egy aktív kérés. Az azonos alapcímű szolgáltatók közös sort használnak. Külön cím esetén egyszerre futhat egy Maya- és egy Strata-kérés. A végpontonkénti és az ágensenkénti korlát a **Beállítások → Agents** lapon állítható. A két közös háttérmunkás ugyanazt a kapacitást használja az ágensenkénti korlátnál.
+- [x] A felszabaduló helyet a legrégebben kiszolgált várakozó ágens kapja. A várakozási és futási időkorlát külön állítható. Az ágens áttekintőlapján külön látszik az F3 várakozási ideje, az F2 válaszfordulója és a végpont sorhossza. A tulajdonos innen megszakíthatja a várakozó vagy futó modellkérést.
 
-**Elfogadás.** Két párhuzamos feladatra állított tesztvégponton három ágens tíz feladatából egyszerre legfeljebb kettő futhat. Mindhárom ágens sorra kerül. Megszakítás, időtúllépés és folyamatleállás után is felszabadul a kapacitás.
+**Elfogadás.** Két, egyenként egy kérésre állított tesztvégponton egyszerre egy-egy kérés fut. A foglalt Maya sora mellett a szabad Strata azonnal indít. Egy kettőre állított tesztvégponton három ágens tíz kéréséből legfeljebb kettő fut egyszerre, és mindhárom ágens sorra kerül. Külön teszt fedi a sorból kivételt, a futó kérés megszakítását, az időtúllépést, a kapcsolat bontását és a végponthibát.
 
 ### F4 · Automatikus váltás engedélyezett helyi tartalékmodellre
 

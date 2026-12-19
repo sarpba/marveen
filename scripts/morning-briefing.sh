@@ -154,7 +154,7 @@ fi
 # channel session; this script is the manual path an operator opts into, and it
 # must not quietly spend the install's subscription login on an unattended run.
 # No key: no model call, no stamp, a non-zero exit so `systemctl status` shows it.
-maya_env="$(node "$INSTALL_DIR/scripts/maya.mjs" --shell)" || exit 1
+maya_env="$(node "$INSTALL_DIR/scripts/maya.mjs" --managed-shell)" || exit 1
 unset CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_AUTH_TOKEN
 if [ -n "$maya_env" ]; then
   eval "$maya_env" || exit 1

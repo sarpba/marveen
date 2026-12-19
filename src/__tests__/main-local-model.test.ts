@@ -21,6 +21,7 @@ vi.mock('../web/routes/auth.js', async (original) => ({
   ...await original<typeof import('../web/routes/auth.js')>(),
   refuseOwner: (res: RouteContext['res']) => { res.writeHead(403); res.end() },
 }))
+vi.mock('../web/local-model-catalog.js', () => ({ listLocalModels: async () => ({}) }))
 afterAll(() => rmSync(storeDir, { recursive: true, force: true }))
 
 async function request(method: string, choice?: unknown, auth: RouteContext['auth'] = { kind: 'session' }) {
@@ -52,7 +53,14 @@ describe('main local model selection', () => {
     expect((await request('PUT', 'strata')).status).toBe(200)
     expect((await request('GET')).body).toMatchObject({ choice: 'strata', current: { model: strataModel } })
     expect(readConfiguredMainModel()).toBe(strataModel)
-    expect(mainCustomProviderLaunchEnv(null)).toBe(strataShellEnv)
+    expect(mainCustomProviderLaunchEnv(null)).toContain("ANTHROPIC_AUTH_TOKEN='strata-local'")
+    expect(mainCustomProviderLaunchEnv(null)).toContain("ANTHROPIC_MODEL='" + strataModel + "'")
+
+    expect((await request('PUT', 'strata:model:catalog-model')).body).toMatchObject({
+      choice: 'strata:model:catalog-model', current: { provider: 'strata', model: 'catalog-model', contextTokens: null },
+    })
+    expect(readConfiguredMainModel()).toBe('catalog-model')
+    expect(mainCustomProviderLaunchEnv(null)).toContain("ANTHROPIC_MODEL='catalog-model'")
 
     expect((await request('PUT', 'install')).body?.choice).toBe('install')
     expect(mainCustomProviderLaunchEnv(null)).not.toBe(strataShellEnv)

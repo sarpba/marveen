@@ -2283,6 +2283,16 @@ main.kanban-active { padding-left: 16px; padding-right: 16px; }
   background: var(--bg-input);
   border-radius: var(--radius-sm);
 }
+.agent-model-metrics[hidden] { display: none; }
+.agent-model-metrics dd { margin: 0; overflow-wrap: anywhere; }
+.agent-metric-time { font-size: 12px; color: var(--text-muted); }
+.agent-model-capacity { margin: 16px 0 0; overflow-wrap: anywhere; }
+.agent-model-capacity h4, .agent-model-capacity p { margin: 0 0 8px; }
+.agent-model-capacity ul { margin: 0 0 8px; padding-left: 20px; }
+.agent-model-capacity ul:empty { display: none; }
+.agent-model-capacity small { color: var(--text-secondary); }
+.agent-model-capacity small:not([hidden]) { display: block; }
+.agent-model-capacity li button { margin: 4px 0 4px 8px; }
 
 /* === Agent Settings === */
 .agent-save-section {

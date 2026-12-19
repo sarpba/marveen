@@ -1,9 +1,9 @@
-import { mayaEnabled, mayaEnv, mayaModel } from '../scripts/lib/maya.mjs'
+import { localModelProcessEnv, mayaEnabled, resolveWorkerModelChoice } from '../scripts/lib/maya.mjs'
 import { query } from '@anthropic-ai/claude-agent-sdk'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { execSync } from 'node:child_process'
-import { PROJECT_ROOT } from './config.js'
+import { cfg, PROJECT_ROOT } from './config.js'
 
 const TYPING_REFRESH_MS = 4000
 import { logger } from './logger.js'
@@ -192,6 +192,7 @@ export async function runAgent(
   }, timeoutMs)
 
   const claudeCodeBin = resolveClaudeCodeBin()
+  const localModel = resolveWorkerModelChoice(process.env.MARVEEN_WORKER_MODEL?.trim() || cfg('MARVEEN_WORKER_MODEL')?.trim() || null)
 
   try {
     const events = query({
@@ -203,8 +204,8 @@ export async function runAgent(
         ...(claudeCodeBin ? { pathToClaudeCodeExecutable: claudeCodeBin } : {}),
         ...(allowTools ? {} : { disallowedTools: DEFAULT_DISALLOWED_TOOLS }),
         ...(sessionId ? { resume: sessionId } : {}),
-        ...(mayaEnabled
-          ? { model: mayaModel, env: mayaEnv({ ...process.env, ...env }) }
+        ...(localModel
+          ? { model: localModel.model, env: localModelProcessEnv(localModel, { ...process.env, ...env }, 'worker') }
           : env ? { env: { ...process.env, ...env } } : {}),
       },
     })

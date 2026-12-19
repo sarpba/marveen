@@ -1,14 +1,16 @@
 #!/usr/bin/env node
-import { mayaEnabled, mayaBaseUrl, mayaModel, mayaShellEnv, readMainModelChoice, strataModel } from './lib/maya.mjs'
+import { localModelShellEnv, mayaEnabled, mayaModelChoice, readMainModelChoice, resolveLocalModelChoice, resolveMainModelChoice } from './lib/maya.mjs'
+import { mainCapacityAgent } from './lib/model-capacity-route.mjs'
 
-if (process.argv[2] === '--backend') {
+const option = process.argv[2]
+if (option === '--backend') {
   process.stdout.write(mayaEnabled ? 'maya' : 'anthropic')
-} else if (process.argv[2] === '--model') {
-  if (readMainModelChoice() === 'strata') process.stdout.write(strataModel)
-  else if (mayaEnabled) process.stdout.write(mayaModel)
-} else if (process.argv[2] === '--shell') {
-  if (mayaEnabled) process.stdout.write(mayaShellEnv)
-} else if (process.argv[2] === '--check') {
+} else if (option === '--model' || option === '--shell' || option === '--managed-shell') {
+  const selected = resolveMainModelChoice(readMainModelChoice())
+  if (selected) process.stdout.write(option === '--model' ? selected.model :
+    localModelShellEnv(selected, option === '--managed-shell' ? mainCapacityAgent() : undefined))
+} else if (option === '--check') {
+  const { baseUrl: mayaBaseUrl, model: mayaModel } = resolveLocalModelChoice(mayaModelChoice)
   try {
     const response = await fetch(mayaBaseUrl + '/v1/messages', {
       method: 'POST',
@@ -27,6 +29,6 @@ if (process.argv[2] === '--backend') {
     process.exitCode = 1
   }
 } else {
-  console.error('Usage: node scripts/maya.mjs --check | --shell | --model | --backend')
+  console.error('Usage: node scripts/maya.mjs --check | --shell | --managed-shell | --model | --backend')
   process.exitCode = 2
 }

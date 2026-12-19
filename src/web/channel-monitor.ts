@@ -1,5 +1,4 @@
-import { readMainLocalModelChoice } from './main-local-model.js'
-import { mayaEnabled, mayaModel, strataModel } from '../../scripts/lib/maya.mjs'
+import { mainLocalModel } from './main-local-model.js'
 import { tmuxStderr } from './tmux-stderr.js'
 import { writeMainExtraPluginsSettings } from './main-extra-plugins-settings.js'
 import { decideSkipTrace, decideMenuPassTrace, type SkipTraceState } from './monitor-trace.js'
@@ -1086,9 +1085,8 @@ function readEnvValue(projectRoot: string, key: string): string {
 // the constant the shell path reads out of dist/config-registry.js), so this
 // resolver can no longer return empty while a distribution default exists.
 export function readConfiguredMainModel(projectRoot: string = PROJECT_ROOT): string {
-  if (readMainLocalModelChoice() === 'strata') return strataModel
-  if (mayaEnabled) return readAgentCustomProvider(MAIN_AGENT_ID) ? readAgentModel(MAIN_AGENT_ID) : mayaModel
-  return readConfiguredClaudeModel(projectRoot)
+  const custom = readAgentCustomProvider(MAIN_AGENT_ID)
+  return mainLocalModel(undefined, custom)?.model ?? (custom ? readAgentModel(MAIN_AGENT_ID) : readConfiguredClaudeModel(projectRoot))
 }
 
 export function readConfiguredClaudeModel(projectRoot: string): string {

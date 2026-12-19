@@ -25,12 +25,7 @@
  * substitution -- and the launch site quotes AND escapes the value (defence #2), so globbing is off.
  * The dangerous characters (`'` `;` `$` backtick space `|` `&` `(` `)` newline) all remain excluded.
  */
-export const MODEL_ID_RE = /^[A-Za-z0-9._:/[\]+-]{1,128}$/
-
-/** True iff `model` is a syntactically valid model id (see {@link MODEL_ID_RE}). */
-export function isValidModelId(model: unknown): model is string {
-  return typeof model === 'string' && MODEL_ID_RE.test(model)
-}
+export { MODEL_ID_RE, isValidModelId } from '../scripts/lib/model-id.mjs'
 
 /** Thrown when a caller tries to persist a malformed id. Routes map it to 400. */
 export class InvalidModelIdError extends Error {

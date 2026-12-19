@@ -147,6 +147,9 @@ import { startAgentBrowserWatchdog } from './web/agent-browser.js'
 import { tryHandleCustomProviders } from './web/routes/custom-providers.js'
 import type { RouteContext } from './web/routes/types.js'
 import { isMalformedBodyError } from './web/malformed-body.js'
+import { modelCapacityPrefix } from '../scripts/lib/model-capacity-route.mjs'
+import { serveModelCapacityRequest } from './web/model-capacity-proxy.js'
+import { modelCapacityProxyDependencies } from './web/model-capacity-service.js'
 
 const WEB_DIR = join(PROJECT_ROOT, 'web')
 
@@ -173,6 +176,12 @@ export function startWebServer(port = 3420): http.Server {
   ])
 
   const server = http.createServer(async (req, res) => {
+    // Signed model routes carry no dashboard credential and stay outside access logging.
+    if (req.url?.startsWith(modelCapacityPrefix)) {
+      if (isPublicRequest(req)) { res.writeHead(404); res.end(); return }
+      await serveModelCapacityRequest(req, res, modelCapacityProxyDependencies)
+      return
+    }
     const url = new URL(req.url || '/', `http://localhost:${port}`)
     const path = url.pathname
     const method = req.method || 'GET'

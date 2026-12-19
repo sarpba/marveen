@@ -1,4 +1,5 @@
-import { mayaEnabled, mayaModel, mayaModelChoice, strataModel, strataModelChoice, strataBaseUrl } from '../../../scripts/lib/maya.mjs'
+import { localModelBaseUrl, mayaEnabled, mayaModel, mayaModelChoice, strataModel, strataModelChoice } from '../../../scripts/lib/maya.mjs'
+import { listLocalModels } from '../local-model-catalog.js'
 import { readPlanTokenStatus, type PlanTokenLaunchStatus } from '../plan-token-launch.js'
 import { validateAgentEngine, preflightCodexHome, syncCodexInstructions, omitDefaultCodexIdentity, type AgentEngine } from '../agent-engine.js'
 import { readAgentEngineConfigSafe, validateAgentEngineConfig } from '../agent-config.js'
@@ -41,6 +42,7 @@ import {
   extractDescriptionFromClaudeMd,
   findAvatarForAgent,
   readAgentModel,
+  resolveModelId,
   resolveAgentModelDetailed,
   readModelProfileMap,
   writeAgentModelProfile,
@@ -156,7 +158,7 @@ import {
 } from '../agent-process.js'
 import { checkMainAuthSwitch, MAIN_AUTH_SWITCH_FIELDS } from '../main-auth-switch.js'
 import {
-  applyMainRouter, clearMainRouter, EXPERIMENTAL_CONTEXT_CAP, HOSTINGER_ROUTER_DEFAULT_MODEL, HOSTINGER_ROUTER_MODELS,
+  applyMainRouter, clearMainRouter, EXPERIMENTAL_CONTEXT_CAP, HOSTINGER_ROUTER_BASE_URL, HOSTINGER_ROUTER_DEFAULT_MODEL, HOSTINGER_ROUTER_MODELS,
   routerActive, routerAvailable, routerContextTokens, routerKeyStored, routerModel, routerModelList, routerModelSelectable,
 } from '../hostinger-router.js'
 import { readMainAuthLaunched } from '../main-auth.js'
@@ -221,7 +223,13 @@ import { readAgentTranscript, isTranscriptAllowed } from '../agent-transcript.js
 import { configDirFor } from '../main-transcript-root.js'
 import { kindAllowed, FORBIDDEN_KIND, mayActAsOwner, mayActAsOwnerOrFirstRun, refuseOwner, OWNER_SESSION_REQUIRED } from './auth.js'
 import { InvalidModelIdError } from '../../model-id.js'
-import { readModelSwitchStatus, restartWithModelVerification } from '../model-switch-status.js'
+import { readModelSwitchSnapshot, readModelSwitchStatus, restartWithModelVerification } from '../model-switch-status.js'
+import { readAgentModelPerformance, readCurrentResponseModel } from '../model-performance.js'
+import { modelCapacity } from '../model-capacity-service.js'
+import { checksModelDestination, mainModelEndpoint, warnForAgentEndpoint, warnForAgentModelChange } from '../model-destination.js'
+import { readMainLocalModelChoice } from '../main-local-model.js'
+import { explicitModelChoice, type BuiltInModelProvider } from '../model-provider.js'
+import { previewAgentModelMigration, type ModelMigrationPreview } from '../model-migration-preview.js'
 
 const execFileAsync = promisify(execFile)
 
@@ -538,6 +546,7 @@ export interface AgentSummary {
    *  config that names a `model`, this is exactly what it always was. */
   model: string
   modelChoice?: string
+  modelProvider?: BuiltInModelProvider
   modelLaunchError?: string
   /** Card c755f4b2 Block B: how `model` was arrived at. Metadata only -- it
    *  reports the existing resolution, it does not change it. */
@@ -610,6 +619,7 @@ export interface AgentSummary {
 }
 
 interface AgentDetail extends AgentSummary {
+  modelMigration?: ModelMigrationPreview
   memoryIsolation: boolean
   codeMode: boolean
   customProvider: string | null
@@ -665,7 +675,7 @@ export function resolveTranscriptLocation(name: string): { workingDir: string; c
   }
 }
 
-function getAgentSummary(name: string): AgentSummary {
+function getAgentSummary(name: string, includeActiveModel = true): AgentSummary {
   const dir = agentDir(name)
   const configRoot = agentConfigRoot(name)
   const claudeMd = readFileOr(join(configRoot, 'CLAUDE.md'), '')
@@ -724,11 +734,13 @@ function getAgentSummary(name: string): AgentSummary {
     interruptedUpdate: readUpdatingTrace(name),
     model: modelResolution.model,
     modelChoice: modelResolution.choice,
+    modelProvider: modelResolution.provider,
     modelLaunchError: modelResolution.launchError,
     modelProfile: typeof agentModelConfig.modelProfile === 'string' ? agentModelConfig.modelProfile : null,
     modelSource: modelResolution.source,
     modelProfileError: modelResolution.error ?? null,
-    activeModel: running ? readActiveModelFromProjectDir(transcript.workingDir, runningSince ?? undefined, transcript.configDir) : null,
+    activeModel: includeActiveModel && running && runningSince !== null
+      ? readActiveModelFromProjectDir(transcript.workingDir, runningSince, transcript.configDir) : null,
     runningSince,
     authMode: readAgentAuthMode(name),
     securityProfile: readAgentSecurityProfile(name),
@@ -767,10 +779,11 @@ function getAgentSummary(name: string): AgentSummary {
   }
 }
 
-function getAgentDetail(name: string): AgentDetail {
+async function getAgentDetail(name: string): Promise<AgentDetail> {
   const dir = agentDir(name)
   const configRoot = agentConfigRoot(name)
-  const summary = getAgentSummary(name)
+  const summary = getAgentSummary(name, false)
+  summary.activeModel = summary.running ? await readCurrentResponseModel(name) : null
   const claudeMd = readFileOr(join(configRoot, 'CLAUDE.md'), '')
   const soulMd = readFileOr(join(dir, 'SOUL.md'), '')
   const mcpJson = readFileOr(join(dir, '.mcp.json'), '{}')
@@ -790,6 +803,7 @@ function getAgentDetail(name: string): AgentDetail {
 
   return {
     ...summary,
+    modelMigration: isMainChannelsAgent(name) ? undefined : previewAgentModelMigration(name),
     memoryIsolation: readAgentMemoryIsolation(name),
     codeMode: readAgentCodeMode(name),
     customProvider: readAgentCustomProvider(name),
@@ -817,7 +831,7 @@ function getAgentDetail(name: string): AgentDetail {
 }
 
 export function listAgentSummaries(): AgentSummary[] {
-  return withTmuxBatch(() => listAgentNames().map(getAgentSummary))
+  return withTmuxBatch(() => listAgentNames().map(name => getAgentSummary(name)))
 }
 
 // Max inter-agent messages a single main-agent inbox drain returns. The rest
@@ -1138,6 +1152,27 @@ export async function setupAgentChannel(name: string, provider: ChannelProviderT
 
 export async function tryHandleAgents(ctx: RouteContext, webDir: string): Promise<boolean> {
   const { req, res, path, method, url } = ctx
+  const cancelCapacity = /^\/api\/model-capacity\/([a-f0-9-]{36})$/.exec(path)
+  if (cancelCapacity && method === 'DELETE') {
+    if (!mayActAsOwner(ctx.auth, req)) {
+      refuseOwner(res, 'Cancelling a model request needs the dashboard owner session.')
+      return true
+    }
+    if (!modelCapacity.cancel(cancelCapacity[1]!)) {
+      json(res, { error: 'The model request is no longer active.' }, 404)
+      return true
+    }
+    json(res, { ok: true })
+    return true
+  }
+
+  if (path === '/api/models/migration-preview' && method === 'GET') {
+    const name = url.searchParams.get('agent')
+    if (name && (isMainChannelsAgent(name) || !isKnownAgent(name))) { json(res, { error: 'Agent not found' }, 404); return true }
+    const names = name ? [name] : withoutMainAgent(listAgentNames())
+    json(res, { agents: names.map(agent => ({ agent, ...previewAgentModelMigration(agent) })) })
+    return true
+  }
 
   // Lists every model the dashboard is willing to serve up to an agent.
   // Claude IDs are static. DeepSeek is gated behind a vault secret because
@@ -1163,14 +1198,17 @@ export async function tryHandleAgents(ctx: RouteContext, webDir: string): Promis
     // launchable (2.1.110, the customer pin, answers 400 unrecognized_model on
     // claude-fable-5-1 and claude-opus-5-5). Fail-OPEN when unmeasured: the
     // client keeps every option and shows an "unmeasured" label instead.
-    const cli = await measureClaudeCliVersion()
+    const [cli, localModels] = await Promise.all([
+      measureClaudeCliVersion(), listLocalModels(url.searchParams.get('refresh') === '1'),
+    ])
     const claudeSupport = claudeSupportForCli(cli.version)
     json(res, {
       cli: { version: cli.version, measuredAt: cli.measuredAt, error: cli.error, source: cli.source },
       claudeSupport,
       mayaModel: mayaEnabled ? mayaModel : null,
-      mayaChoice: { id: mayaModelChoice, model: mayaModel },
-      strataModel: { id: strataModelChoice, model: strataModel, label: 'Strata · Qwen 3.8', baseUrl: strataBaseUrl },
+      mayaChoice: { id: mayaModelChoice, model: mayaModel, baseUrl: localModelBaseUrl('maya') },
+      strataModel: { id: strataModelChoice, model: strataModel, label: 'Strata · Qwen 3.8', baseUrl: localModelBaseUrl('strata') },
+      localModels,
       claude: mayaEnabled ? [] : [
         { id: 'claude-fable-5-2', label: 'Fable 5.2 (legújabb Fable)', minCli: CLAUDE_MODEL_MIN_CLI['claude-fable-5-2'].minCli },
         { id: 'claude-fable-5-1', label: 'Fable 5.1', minCli: CLAUDE_MODEL_MIN_CLI['claude-fable-5-1'].minCli },
@@ -2633,7 +2671,12 @@ export async function tryHandleAgents(ctx: RouteContext, webDir: string): Promis
   if (modelSwitchMatch && method === 'GET') {
     const name = decodeURIComponent(modelSwitchMatch[1])
     if (!isKnownAgent(name)) { json(res, { error: 'Agent not found' }, 404); return true }
-    json(res, await readModelSwitchStatus(name))
+    if (!url.searchParams.has('performance')) {
+      json(res, await readModelSwitchStatus(name))
+      return true
+    }
+    const snapshot = await readModelSwitchSnapshot(name, url.searchParams.get('performance') !== 'poll')
+    json(res, { state: snapshot?.state ?? null, performance: await readAgentModelPerformance(name, snapshot) })
     return true
   }
 
@@ -2837,7 +2880,7 @@ export async function tryHandleAgents(ctx: RouteContext, webDir: string): Promis
   if (agentMatch && method === 'GET') {
     const name = decodeURIComponent(agentMatch[1])
     if (!isKnownAgent(name)) { json(res, { error: 'Agent not found' }, 404); return true }
-    json(res, getAgentDetail(name))
+    json(res, await getAgentDetail(name))
     return true
   }
 
@@ -2859,6 +2902,15 @@ export async function tryHandleAgents(ctx: RouteContext, webDir: string): Promis
       if (!mayActAsOwner(ctx.auth, req)) {
         refuseOwner(res, "Changing the main agent's authentication needs the dashboard login (an owner session): it decides which account its prompts are billed to.")
         return true
+      }
+      if (checksModelDestination(ctx)) {
+        const mode = (mdata as Record<string, unknown>).authMode
+        if (mode === 'shared' || mode === 'api' || (mode === 'router' && routerAvailable(PROJECT_ROOT))) {
+          const choice = readMainLocalModelChoice()
+          const nextEndpoint = choice === 'install' && mode === 'router'
+            ? HOSTINGER_ROUTER_BASE_URL : mainModelEndpoint(choice, null)
+          if (await warnForAgentEndpoint(ctx, name, mainModelEndpoint(), nextEndpoint)) return true
+        }
       }
       let vaultKey: string | null
       try { vaultKey = getSecret(`agent-${name}-api-key`) } catch {
@@ -2968,6 +3020,7 @@ export async function tryHandleAgents(ctx: RouteContext, webDir: string): Promis
       json(res, { error: new InvalidModelIdError(data.model).message }, 400)
       return true
     }
+    if (await warnForAgentModelChange(ctx, name, data)) return true
     // Checked before the first write too. null clears the field; the main agent keeps the shared listing.
     if (data.skillOverrides !== undefined && data.skillOverrides !== null) {
       const err = isMainChannelsAgent(name) ? 'skillOverrides is not applicable to the main agent' : skillOverridesError(data.skillOverrides)
@@ -3083,7 +3136,9 @@ export async function tryHandleAgents(ctx: RouteContext, webDir: string): Promis
     if (data.mcpJson !== undefined) writeMcpJsonFile(join(agentDir(name), '.mcp.json'), data.mcpJson)
     if (data.model !== undefined) {
       // PICKERCLIKAPU923: same gate as the picker and the POST, fresh probe.
-      const cliGate = await refuseIfCliCannotLaunch(String(data.model))
+      const explicit = !incomingProvider && nextEngineConfig.engine !== 'codex' ? explicitModelChoice(data.model) : null
+      const cliGate = nextEngineConfig.engine === 'codex' || (explicit && explicit.provider !== 'claude') ? null
+        : await refuseIfCliCannotLaunch(explicit ? resolveModelId(explicit.model) : data.model)
       if (cliGate) { json(res, cliGate, 422); return true }
       writeAgentModel(name, data.model, data.customProvider, nextEngineConfig.engine)
     }
@@ -3144,11 +3199,13 @@ export async function tryHandleAgents(ctx: RouteContext, webDir: string): Promis
       writeAgentClaudePlan(name, planId)
     }
     // The name as stored (cleaned), so the dashboard shows what was saved, not what was typed.
-    const savedModel = data.model === undefined ? undefined : resolveAgentModelDetailed(name).model
+    const savedModel = data.model === undefined ? undefined : resolveAgentModelDetailed(name)
     json(res, {
       ok: true,
       displayName: displayNameNext === undefined ? undefined : readAgentDisplayName(name),
-      model: savedModel,
+      model: savedModel?.model,
+      modelChoice: savedModel?.choice,
+      modelProvider: savedModel?.provider,
     })
     return true
   }

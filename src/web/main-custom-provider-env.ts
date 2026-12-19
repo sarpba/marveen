@@ -1,5 +1,5 @@
 import { readMainLocalModelChoice } from './main-local-model.js'
-import { mayaEnabled, mayaShellEnv, strataShellEnv } from '../../scripts/lib/maya.mjs'
+import { localModelShellEnv, resolveMainModelChoice } from '../../scripts/lib/maya.mjs'
 // HOSTINGERRETEST1125: the main agent's custom provider (the Hostinger AI Router, or any other) on the IN-PROCESS
 // respawns. channels.sh puts the provider env into the cold launch (scripts/main-agent-custom-provider.mjs). The
 // dashboard's respawn-pane paths (the hard restart, the --continue resume, the fresh respawn) built their command
@@ -21,6 +21,7 @@ export class MainCustomProviderBroken extends Error {
 
 export interface CustomProviderEnvDeps {
   provider: () => string | null
+  capacityAgent?: string
   /** Runs the helper; returns its fd 3 text (the prefix), throws on a non-zero exit. */
   runHelper: (args: string[]) => string
   dirExists: (p: string) => boolean
@@ -46,6 +47,7 @@ export function runCustomProviderHelper(script: string, args: string[], timeoutM
 
 const liveDeps: CustomProviderEnvDeps = {
   provider: () => readAgentCustomProvider(MAIN_AGENT_ID),
+  capacityAgent: MAIN_AGENT_ID,
   runHelper: (args) => runCustomProviderHelper(HELPER, args),
   dirExists: existsSync,
 }
@@ -56,9 +58,10 @@ const liveDeps: CustomProviderEnvDeps = {
  * Throws MainCustomProviderBroken when a provider is configured but the helper cannot produce its env.
  */
 export function mainCustomProviderLaunchEnv(cfgDir: string | null, deps: CustomProviderEnvDeps = liveDeps): string {
-  if (readMainLocalModelChoice() === 'strata') return strataShellEnv
   const provider = deps.provider()
-  if (!provider) return mayaEnabled ? mayaShellEnv : ''
+  const local = resolveMainModelChoice(readMainLocalModelChoice(), !!provider)
+  if (local) return localModelShellEnv(local, deps.capacityAgent)
+  if (!provider) return ''
   // As channels.sh: the config dir only when it exists, so the helper stamps the key approval into the right .claude.json.
   const args = cfgDir && deps.dirExists(cfgDir) ? [cfgDir] : []
   let out: string

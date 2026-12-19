@@ -573,7 +573,7 @@ run_guard() {
   fi
 
   if [ -z "$CUSTOM_PROVIDER_ENV" ]; then
-    _maya_env="$(node "$INSTALL_DIR/scripts/maya.mjs" --shell)" || return 1
+    _maya_env="$(node "$INSTALL_DIR/scripts/maya.mjs" --managed-shell)" || return 1
     if [ -n "$_maya_env" ]; then
       CUSTOM_PROVIDER_ENV="$_maya_env && "
       MODEL_FLAG=""

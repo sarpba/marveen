@@ -1,4 +1,6 @@
 import { mainLocalModelMenu, writeMainLocalModelChoice } from '../main-local-model.js'
+import { validMainModelChoice } from '../../../scripts/lib/maya.mjs'
+import { listLocalModels } from '../local-model-catalog.js'
 import { mayActAsOwner, refuseOwner } from './auth.js'
 import { existsSync, unlinkSync, copyFileSync, writeFileSync } from 'node:fs'
 import { join, extname } from 'node:path'
@@ -9,7 +11,7 @@ import {
 } from '../../config.js'
 import { getEffectiveSettingValue } from '../../settings-store.js'
 import { readMarveenTelegramConfig, readMarveenDiscordConfig, readMarveenSlackConfig, readMarveenGooglechatConfig, readMarveenTeamsConfig, sendMarveenAvatarChange } from '../telegram.js'
-import { hardRestartMarveenChannels } from '../channel-monitor.js'
+import { hardRestartMarveenChannels, readConfiguredMainModel } from '../channel-monitor.js'
 import { mainChannelUnconfigured } from '../main-channel-configured.js'
 import { gateManualRestart, MANUAL_RESTART_FORCE_HINT, wantsForceRestart } from '../manual-restart-gate.js'
 import { scheduleMainRestartWake, wantsMainRestartWake } from '../restart-wake.js'
@@ -18,27 +20,20 @@ import { nicknameFor } from '../team-nicknames.js'
 import { parseMultipart } from '../multipart.js'
 import { readBody, readBodyOrRefuse, json, serveFile } from '../http-helpers.js'
 import { MAIN_CHANNELS_SESSION } from '../main-agent.js'
-import { readActiveModelFromProjectDir, readContextTokensFromProjectDir } from '../active-model.js'
+import { readContextTokensFromProjectDir } from '../active-model.js'
 import { readAutoRestartConfig } from '../auto-restart-store.js'
 import { configDirFor } from '../main-transcript-root.js'
 import type { RouteContext } from './types.js'
 import { logger } from '../../logger.js'
 import { reportNonColourSetting } from '../../css-color.js'
 import { restartWithModelVerification } from '../model-switch-status.js'
+import { warnForMainLocalModel } from '../model-destination.js'
+import { readCurrentResponseModel } from '../model-performance.js'
 
 // A colour setting as served to the dashboard; one that is not a CSS colour
 // is logged (once per value) -- the dashboard shows its default for it.
 function colourSetting(key: string): unknown {
   return reportNonColourSetting(key, getEffectiveSettingValue(key), (ctx, msg) => logger.warn(ctx, msg))
-}
-
-function getActiveMarveenModel(): string {
-  // configDirFor, not the host default: when the channels session runs on its
-  // own CLAUDE_CONFIG_DIR, the default root holds a pre-migration transcript
-  // that still parses, so the card would show a model the session stopped
-  // using. Display, not a decision -- but a wrong number here is what makes
-  // someone trust the wrong root elsewhere.
-  return readActiveModelFromProjectDir(PROJECT_ROOT, undefined, configDirFor(MAIN_AGENT_ID)) ?? 'unknown'
 }
 
 // Pure identity-core of the /api/marveen payload: the brand-relevant fields the
@@ -76,7 +71,7 @@ export async function tryHandleMarveen(ctx: RouteContext, webDir: string): Promi
   const { req, res, path, method } = ctx
 
   if (path === '/api/marveen/local-model' && method === 'GET') {
-    json(res, mainLocalModelMenu())
+    json(res, { ...mainLocalModelMenu(), localModels: await listLocalModels(ctx.url.searchParams.get('refresh') === '1') })
     return true
   }
   if (path === '/api/marveen/local-model' && method === 'PUT') {
@@ -88,10 +83,11 @@ export async function tryHandleMarveen(ctx: RouteContext, webDir: string): Promi
     if (!raw) return true
     let choice: unknown
     try { choice = JSON.parse(raw.toString())?.choice } catch { /* invalid body */ }
-    if (choice !== 'install' && choice !== 'strata') {
+    if (!validMainModelChoice(choice)) {
       json(res, { error: 'Unknown local model selection.' }, 400)
       return true
     }
+    if (await warnForMainLocalModel(ctx, choice)) return true
     writeMainLocalModelChoice(choice)
     json(res, mainLocalModelMenu())
     return true
@@ -118,6 +114,8 @@ export async function tryHandleMarveen(ctx: RouteContext, webDir: string): Promi
     // legacy backend), `agentId` = canonical MAIN_AGENT_ID so the dashboard can
     // hit /api/agents/<id>/skills for the main agent.
     const idCore = buildMarveenIdentityCore(currentBotName(), currentBrandName(), MAIN_AGENT_ID)
+    const activeModel = await readCurrentResponseModel(MAIN_AGENT_ID)
+    const selectedModel = readConfiguredMainModel()
     json(res, {
       ...idCore,
       // Configured owner display name (OWNER_NAME). The dashboard chat view uses
@@ -127,7 +125,9 @@ export async function tryHandleMarveen(ctx: RouteContext, webDir: string): Promi
       // Character nickname (store/team-nicknames.json), same field as on /api/agents.
       nickname: nicknameFor(currentBotName()),
       description,
-      model: getActiveMarveenModel(),
+      model: activeModel ?? selectedModel,
+      selectedModel,
+      activeModel,
       tmuxSession: MAIN_CHANNELS_SESSION,
       running: true,
       // Auto-restart applies to the main channels session too; key it by the

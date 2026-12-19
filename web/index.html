@@ -2673,6 +2673,10 @@
               </optgroup>
             </select>
             <p class="model-cli-hint" id="agentModelCliHint" style="display:none;font-size:12px;color:var(--muted,#888);margin:4px 0 0"></p>
+            <label for="agentModelLocalId" data-i18n="agents.local_models.id" hidden>Helyi modell azonosítója</label>
+            <input id="agentModelLocalId" type="text" maxlength="128" hidden>
+            <button type="button" class="btn-secondary btn-compact" data-refresh-local-models="agentModel" data-i18n="agents.local_models.refresh">Helyi modelllista frissítése</button>
+            <small id="agentModelCatalogStatus" role="status"></small>
             <p id="agentModelAuthWarn" role="status" style="display:none;font-size:12px;color:var(--warning,#b26a00);margin:4px 0 0"></p>
             <div id="agentModelCustomModelRow" style="display:none;margin-top:6px">
               <input type="text" id="agentModelCustomModelId" class="input" placeholder="Model ID (pl. claude-sonnet-4-6)" data-i18n-placeholder="agents.model.custom_model_id_ph" style="width:100%">
@@ -2796,7 +2800,7 @@
           </div>
           <div class="agent-overview-grid">
             <div class="agent-overview-item">
-              <span class="meta-label" data-i18n="agents.detail.model_label">Modell</span>
+              <span class="meta-label" data-i18n="agents.model_performance.selected">Kiválasztott modell</span>
               <div class="meta-value-row">
                 <span class="meta-value" id="agentDetailModel"></span>
                 <span class="meta-badge" id="agentDetailModelRestarting" hidden data-i18n="agents.detail.restarting">újraindítás alatt</span>
@@ -2830,6 +2834,47 @@
               <button class="btn-danger btn-compact" id="marveenRestartBtn" hidden>Channels restart</button>
             </div>
           </div>
+          <dl class="agent-overview-grid agent-model-metrics" id="agentModelPerformance" hidden>
+            <div class="agent-overview-item">
+              <dt class="meta-label" data-i18n="agents.model_performance.response_model">Utoljára válaszolt</dt>
+              <dd class="meta-value" id="agentResponseModel"></dd>
+              <dd class="agent-metric-time" id="agentModelMeasuredAt"></dd>
+            </div>
+            <div class="agent-overview-item">
+              <dt class="meta-label" data-i18n="agents.model_performance.endpoint">Kiválasztott végpont</dt>
+              <dd class="meta-value" id="agentEndpointStatus"></dd>
+              <dd class="agent-metric-time" id="agentEndpointCheckedAt"></dd>
+            </div>
+            <div class="agent-overview-item">
+              <dt class="meta-label" data-i18n="agents.model_performance.window">Kontextuskeret</dt>
+              <dd class="meta-value" id="agentModelWindow"></dd>
+              <dd class="agent-metric-time" id="agentModelWindowSource"></dd>
+            </div>
+            <div class="agent-overview-item">
+              <dt class="meta-label" data-i18n="agents.model_performance.queue">Sorban töltött idő</dt>
+              <dd class="meta-value" id="agentModelQueue"></dd>
+              <dd class="agent-metric-time" id="agentModelQueueAt"></dd>
+            </div>
+            <div class="agent-overview-item">
+              <dt class="meta-label" data-i18n="agents.model_performance.turn">Válaszforduló ideje</dt>
+              <dd class="meta-value" id="agentModelTurn"></dd>
+              <dd class="agent-metric-time" id="agentModelTurnAt"></dd>
+            </div>
+            <div class="agent-overview-item">
+              <dt class="meta-label" data-i18n="agents.model_performance.rate">Generálás · token/mp</dt>
+              <dd class="meta-value" id="agentModelRate"></dd>
+              <dd class="agent-metric-time" id="agentModelOutputTokens"></dd>
+            </div>
+          </dl>
+          <small id="agentModelPerformancePhase" role="status" hidden></small>
+          <section class="agent-model-capacity" id="agentModelCapacity" hidden>
+            <h4 data-i18n="agents.model_capacity.title">Modellkapacitás</h4>
+            <ul id="agentModelCapacityEndpoints"></ul>
+            <p id="agentModelCapacityWait"></p>
+            <ul id="agentModelCapacityTasks"></ul>
+            <small data-i18n="agents.model_capacity.scope">Az itt indított Maya- és Strata-kérések tartoznak a sorhoz. A közvetlen CLI, a távoli munkamenet és a másik Linux-felhasználó folyamata kívül esik rajta.</small>
+            <small id="agentModelCapacityDirect" data-i18n="agents.model_capacity.direct" hidden>Ez a munkamenet közvetlenül csatlakozik a végponthoz.</small>
+          </section>
         </div>
 
         <!-- Tab: Settings -->
@@ -2876,7 +2921,16 @@
               </optgroup>
             </select>
             <p class="model-cli-hint" id="editAgentModelCliHint" style="display:none;font-size:12px;color:var(--muted,#888);margin:4px 0 0"></p>
+            <label for="editAgentModelLocalId" data-i18n="agents.local_models.id" hidden>Helyi modell azonosítója</label>
+            <input id="editAgentModelLocalId" type="text" maxlength="128" hidden>
+            <button type="button" class="btn-secondary btn-compact" data-refresh-local-models="editAgentModel" data-i18n="agents.local_models.refresh">Helyi modelllista frissítése</button>
+            <small id="editAgentModelCatalogStatus" role="status"></small>
             <p id="editAgentModelLaunchError" hidden style="font-size:12px;color:var(--danger);margin:4px 0 0"></p>
+            <div id="agentModelMigration" hidden>
+              <p id="agentModelMigrationMessage"></p>
+              <button type="button" class="btn-secondary btn-compact" id="useModelMigrationChoice"
+                data-i18n="agents.model_migration.use">Javaslat betöltése</button>
+            </div>
             <p id="editAgentModelProviderMissing" hidden style="font-size:12px;color:var(--danger);margin:4px 0 0" data-i18n="agents.model.provider_missing">Ez a szolgáltató már nem létezik, ezért az ügynök nem indul el. Válassz másik modellt.</p>
             <div id="editAgentModelCustomModelRow" style="display:none;margin-top:6px">
               <input type="text" id="editAgentModelCustomModelId" class="input" placeholder="Model ID (pl. claude-sonnet-4-6)" data-i18n-placeholder="agents.model.custom_model_id_ph" style="width:100%">
@@ -2893,6 +2947,10 @@
           <div class="form-group" id="mainLocalModelGroup" hidden>
             <label for="mainLocalModel" data-i18n="agents.main_local_model.label">A fő ágens helyi modellje</label>
             <select id="mainLocalModel" disabled></select>
+            <label for="mainLocalModelLocalId" data-i18n="agents.local_models.id" hidden>Helyi modell azonosítója</label>
+            <input id="mainLocalModelLocalId" type="text" maxlength="128" hidden>
+            <button type="button" class="btn-secondary btn-compact" data-refresh-local-models="mainLocalModel" data-i18n="agents.local_models.refresh">Helyi modelllista frissítése</button>
+            <small id="mainLocalModelCatalogStatus" role="status"></small>
             <button class="btn-secondary btn-compact agent-save-section" id="saveMainLocalModelBtn" disabled data-i18n="common.btn.save">Mentés</button>
           </div>
           <div class="form-group" id="agentModelSwitchState" aria-live="polite" hidden>

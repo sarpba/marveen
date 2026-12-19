@@ -1,4 +1,4 @@
-import { mayaEnabled, mayaShellEnv } from '../../../scripts/lib/maya.mjs'
+import { localModelShellEnv, mayaEnabled, mayaModelChoice, resolveLocalModelChoice } from '../../../scripts/lib/maya.mjs'
 import { randomBytes } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -66,10 +66,11 @@ export async function spawnBackgroundTask(agentId: string, prompt: string): Prom
     return { error: `Maximum ${MAX_CONCURRENT} egyidejű háttérfeladat ágensenként.` }
   }
 
+  const localModel = mayaEnabled ? resolveLocalModelChoice(mayaModelChoice) : null
   const shellCmd = [
     // FLEETVENV923: the fleet venv's bin/ first, as in every agent launch.
     `export PATH="${fleetVenvPathPrefix()}/opt/homebrew/bin:$HOME/.bun/bin:/usr/local/bin:/usr/bin:/bin:$PATH"`,
-    ...(mayaEnabled ? [mayaShellEnv] : []),
+    ...(localModel ? [localModelShellEnv(localModel, /^[\p{L}\p{N}_.-]{1,128}$/u.test(agentId) ? agentId : 'background')] : []),
     `${CLAUDE} -p "$BG_PROMPT" --output-format text 2>&1`,
   ].join(' && ')
 
@@ -94,7 +95,7 @@ export async function spawnBackgroundTask(agentId: string, prompt: string): Prom
     return current ?? task
   }
 
-  logger.info({ id, agentId, session, prompt: prompt.slice(0, 100) }, 'Background task started')
+  logger.info({ id, agentId, session }, 'Background task started')
 
   setTimeout(() => { void checkAndFinalize(id) }, TIMEOUT_MS)
   pollUntilDone(id)

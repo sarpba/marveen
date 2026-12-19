@@ -25,7 +25,7 @@ describe('MiniMax option group in the model selector', () => {
   })
 
   it('loadAvailableModels() reads data.minimax and populates both groups', () => {
-    const start = appSource.indexOf('async function loadAvailableModels()')
+    const start = appSource.indexOf('async function loadAvailableModels(')
     expect(start).toBeGreaterThan(-1)
     const end = appSource.indexOf('\n// --- OpenRouter manual-list curation', start)
     expect(end).toBeGreaterThan(start)

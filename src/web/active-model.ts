@@ -2,6 +2,8 @@ import { closeSync, existsSync, fstatSync, openSync, readdirSync, readFileSync, 
 import { join } from 'node:path'
 import { homedir } from 'node:os'
 import { encodeClaudeProjectDir } from '../claude-project-dir.js'
+import { isValidModelId } from '../model-id.js'
+import { measuredTokensPerSecond, readOutputTokens } from './model-response-usage.js'
 
 // Claude Code writes one .jsonl session log per session under
 // ~/.claude/projects/<encoded-working-dir>/. Every assistant turn carries the
@@ -127,7 +129,13 @@ function sameBytes(file: string, at: number, want: Buffer): boolean {
 
 // Test hooks: the bytes the backward scans have read so far, and a reset of the remembered scans.
 export function transcriptScanBytesReadForTests(): number { return scanBytesRead }
-export function resetTranscriptScansForTests(): void { scans.clear(); scanBytesRead = 0; cache.clear(); ctxCache.clear() }
+export function resetTranscriptScansForTests(): void {
+  scans.clear()
+  scanBytesRead = 0
+  cache.clear()
+  ctxCache.clear()
+  sessionMeasurements.clear()
+}
 
 // Resolve the session-log directory Claude Code writes for a working dir.
 // Logs live under <config-root>/projects/<encoded-working-dir>/, where the
@@ -377,17 +385,75 @@ export function readTranscriptTailFromProjectDir(
       if (newest === null || m > newest.m) newest = { f, m }
     }
     if (newest === null) return null
-    const fd = openSync(join(dir, newest.f), 'r')
-    try {
-      const size = fstatSync(fd).size
-      const len = Math.min(size, maxBytes)
-      const buf = Buffer.alloc(len)
-      const bytesRead = readSync(fd, buf, 0, len, size - len)
-      return buf.toString('utf-8', 0, bytesRead)
-    } finally {
-      closeSync(fd)
-    }
+    return readTranscriptFileTail(join(dir, newest.f), maxBytes)
   } catch { return null }
+}
+
+function readTranscriptFileTail(file: string, maxBytes: number): string {
+  const fd = openSync(file, 'r')
+  try {
+    const size = fstatSync(fd).size
+    const len = Math.min(size, maxBytes)
+    const buf = Buffer.alloc(len)
+    const bytesRead = readSync(fd, buf, 0, len, size - len)
+    return buf.toString('utf-8', 0, bytesRead)
+  } finally { closeSync(fd) }
+}
+
+export type SessionModelMeasurements = {
+  response: { model: string; at: number; outputTokens: number | null; tokensPerSecond: number | null } | null
+  turn: { ms: number; at: number } | null
+}
+const sessionMeasurements = new Map<string, { revision: string; value: SessionModelMeasurements }>()
+
+export function readSessionModelMeasurements(
+  pid: number, procStart: string, configDir?: string,
+): SessionModelMeasurements | null {
+  try {
+    const root = configDir ?? join(homedir(), '.claude')
+    const session = JSON.parse(readFileSync(join(root, 'sessions', `${pid}.json`), 'utf8'))
+    const { sessionId, startedAt, cwd } = session
+    if (session.pid !== pid || String(session.procStart) !== procStart
+      || typeof startedAt !== 'number' || !Number.isFinite(startedAt) || startedAt <= 0
+      || typeof cwd !== 'string' || typeof sessionId !== 'string' || !/^[\da-f-]{36}$/i.test(sessionId)) return null
+    const file = join(projectsDirFor(cwd, root), sessionId + '.jsonl')
+    const stat = statSync(file)
+    const revision = `${pid}:${procStart}:${startedAt}:${stat.dev}:${stat.ino}:${stat.mtimeMs}:${stat.size}`
+    const previous = sessionMeasurements.get(file)
+    if (previous?.revision === revision) return previous.value
+    const value = measureSessionTranscript(readTranscriptFileTail(file, TRANSCRIPT_TAIL_BYTES), sessionId, startedAt)
+    if (sessionMeasurements.size >= MAX_REMEMBERED_SCANS && !previous) sessionMeasurements.clear()
+    sessionMeasurements.set(file, { revision, value })
+    return value
+  } catch { return null }
+}
+
+export function measureSessionTranscript(tail: string, sessionId: string, startedAt: number): SessionModelMeasurements {
+  let response: SessionModelMeasurements['response'] = null
+  let turn: SessionModelMeasurements['turn'] = null
+  let lastAnswerAt: number | null = null
+  for (const line of tail.split('\n')) {
+    if (!line.startsWith('{')) continue
+    let entry
+    try { entry = JSON.parse(line) } catch { continue }
+    if (entry?.sessionId !== sessionId || entry.isSidechain || typeof entry.timestamp !== 'string') continue
+    const at = Date.parse(entry.timestamp)
+    if (!Number.isFinite(at) || at < startedAt) continue
+    const message = entry.message
+    if (entry.type === 'assistant' && !entry.isApiErrorMessage && !entry.error && isValidModelId(message?.model)) {
+      const outputTokens = readOutputTokens(message.usage)
+      lastAnswerAt = at
+      response = { model: message.model, at, outputTokens, tokensPerSecond: measuredTokensPerSecond(outputTokens, message.timings) }
+    } else if (entry.type === 'system' && entry.subtype === 'turn_duration'
+      && typeof entry.durationMs === 'number' && Number.isFinite(entry.durationMs) && entry.durationMs > 0) {
+      const turnStart = at - entry.durationMs
+      if (turnStart >= startedAt && lastAnswerAt !== null && lastAnswerAt >= turnStart && lastAnswerAt <= at) {
+        turn = { at, ms: entry.durationMs }
+      }
+      lastAnswerAt = null
+    }
+  }
+  return { response, turn }
 }
 
 /**

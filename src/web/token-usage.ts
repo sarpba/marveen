@@ -12,6 +12,7 @@ import { resolveAgentConfigDirForRead } from './claude-plans.js'
 import { mainConfigRoots } from './inbound-probe.js'
 import { toolInputPreview } from './tool-input-preview.js'
 import { resolveMainAgentRotatedConfigDir } from './agent-process.js'
+import { readOutputTokens } from './model-response-usage.js'
 
 const PROJECTS_DIR = join(homedir(), '.claude', 'projects')
 
@@ -377,7 +378,7 @@ async function parseJsonlFile(
       sessionId: sessionId || basename(filePath, '.jsonl'),
       timestamp: Math.floor(ts / 1000),
       inputTokens: (u.input_tokens || 0),
-      outputTokens: (u.output_tokens || 0),
+      outputTokens: readOutputTokens(u) ?? 0,
       cacheReadTokens: (u.cache_read_input_tokens || 0),
       cacheCreationTokens: (u.cache_creation_input_tokens || 0),
       thinkingTokens,

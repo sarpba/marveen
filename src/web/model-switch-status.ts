@@ -6,7 +6,7 @@ import { AGENT_LOCAL_BASE_URL, CHANNEL_PROVIDER, MAIN_AGENT_ID, STORE_DIR, SUBAG
 import { channelStateDir, readChannelToken } from '../channel-provider.js'
 import { getClaudePidForSessionAsync, probeChannelPluginLivenessAsync, type PluginLiveness } from '../channel-coordinator/liveness.js'
 import { isValidModelId } from '../model-id.js'
-import { mayaBaseUrl, strataBaseUrl, strataModel, strataModelChoice } from '../../scripts/lib/maya.mjs'
+import { managedCapacityTarget, modelCapacityPrefix } from '../../scripts/lib/model-capacity-route.mjs'
 import {
   agentDir, readAgentCustomProvider, readAgentEngineConfigSafe, readAgentExtraChannels, resolveAgentModelDetailed,
 } from './agent-config.js'
@@ -20,15 +20,19 @@ import { MAIN_CHANNELS_SESSION } from './main-agent.js'
 import { mainLocalModel } from './main-local-model.js'
 import { resolveOpenRouterModel } from './openrouter-models.js'
 import { logger } from '../logger.js'
+import { builtInModelEndpoint, legacyModelProvider } from './model-provider.js'
 
 type Provider = 'maya' | 'strata' | 'claude' | 'gateway'
 type TelegramMode = 'local' | 'native'
 type Model = { model: string | null; provider: Provider; providerLabel?: string }
 type Target = Model & { model: string; endpoint: string; telegram: TelegramMode | null }
 type ProcessModel = Model & { identity: string; endpoint: string; telegram: TelegramMode }
+type Observation = { pid: number; procStart: string; configDir?: string; contextTokens: number | null; capacityManaged: boolean; running: ProcessModel }
 type Attempt = { target: string; before: string | null; until: number; failed: boolean }
 
 export type ModelSwitchPhase = 'ready' | 'pending' | 'checking' | 'stopped' | 'failed' | 'channel-down' | 'unverified'
+export type ModelSwitchState = { saved: Model; running: Model | null; phase: ModelSwitchPhase }
+export type ModelSwitchSnapshot = { state: ModelSwitchState; target: Target; observed: Observation | null | undefined }
 
 const VERIFY_WINDOW_MS = 120_000
 const inFlight = new Set<string>()
@@ -59,16 +63,12 @@ function verificationSupported(name: string): boolean {
   return !host && !runAsUser && readAgentEngineConfigSafe(name).engine === 'claude'
 }
 
-const DEEPSEEK_ENDPOINT = 'https://api.deepseek.com/anthropic'
-const MINIMAX_ENDPOINT = 'https://api.minimax.io/anthropic'
-const OPENROUTER_ENDPOINT = 'https://openrouter.ai/api'
-
 function gatewayLabel(endpoint: string): string | undefined {
   const configured = listCustomProviders().filter(provider => trimEndpoint(provider.baseUrl) === endpoint)
   if (configured.length === 1) return configured[0]!.label
-  if (endpoint === DEEPSEEK_ENDPOINT) return 'DeepSeek'
-  if (endpoint === MINIMAX_ENDPOINT) return 'MiniMax'
-  if (endpoint === OPENROUTER_ENDPOINT) return 'OpenRouter'
+  if (endpoint === builtInModelEndpoint('deepseek')) return 'DeepSeek'
+  if (endpoint === builtInModelEndpoint('minimax')) return 'MiniMax'
+  if (endpoint === builtInModelEndpoint('openrouter')) return 'OpenRouter'
   if (endpoint === trimEndpoint(AGENT_LOCAL_BASE_URL)) return 'Ollama'
   return undefined
 }
@@ -89,16 +89,12 @@ async function savedModel(name: string): Promise<Target> {
     }
   }
   const resolved = resolveAgentModelDetailed(name)
-  const provider = customId ? 'gateway' : resolved.provider === 'maya' ? 'maya'
-    : resolved.model === strataModelChoice ? 'strata'
-    : resolved.model.startsWith('claude-') ? 'claude' : 'gateway'
-  const rawModel = provider === 'strata' ? strataModel : resolved.source === 'default' && provider !== 'maya'
+  const builtIn = resolved.provider ?? legacyModelProvider(resolved.model)
+  const provider = customId ? 'gateway' : builtIn === 'maya' || builtIn === 'strata' || builtIn === 'claude' ? builtIn : 'gateway'
+  const rawModel = resolved.source === 'default' && provider !== 'maya' && provider !== 'strata'
     ? await launchableInstallDefault(`agent:${name}`) : resolved.model
-  const model = provider === 'gateway' && !customId ? resolveOpenRouterModel(rawModel) : rawModel
-  const endpoint = provider === 'maya' ? mayaBaseUrl : provider === 'strata' ? strataBaseUrl
-    : provider === 'claude' ? '' : customId ? custom?.baseUrl ?? ''
-      : model.startsWith('deepseek-') ? DEEPSEEK_ENDPOINT : model.startsWith('minimax-') ? MINIMAX_ENDPOINT
-        : model.includes('/') ? OPENROUTER_ENDPOINT : AGENT_LOCAL_BASE_URL
+  const model = provider === 'gateway' && !customId && builtIn === 'openrouter' ? resolveOpenRouterModel(rawModel) : rawModel
+  const endpoint = provider === 'claude' ? '' : customId ? custom?.baseUrl ?? '' : builtInModelEndpoint(builtIn)
   const telegram = (resolveAgentProvider(name) === 'telegram' || readAgentExtraChannels(name).includes('telegram'))
     && !!readChannelToken('telegram', join(channelStateDir('telegram', agentDir(name)), '.env'))
   return {
@@ -112,7 +108,8 @@ async function savedModel(name: string): Promise<Target> {
 export function processModelFromLaunch(environ: string, cmdline: string) {
   const entries = environ.split('\0')
   const value = (key: string) => entries.find(entry => entry.startsWith(key + '='))?.slice(key.length + 1) ?? ''
-  const endpoint = trimEndpoint(value('ANTHROPIC_BASE_URL'))
+  const transport = trimEndpoint(value('ANTHROPIC_BASE_URL'))
+  const endpoint = managedCapacityTarget(transport)?.endpoint ?? transport
   const localAuth = value('ANTHROPIC_AUTH_TOKEN')
   const provider: Provider = endpoint && localAuth === 'strata-local' ? 'strata'
     : endpoint && localAuth === 'maya-local' ? 'maya'
@@ -126,7 +123,7 @@ export function processModelFromLaunch(environ: string, cmdline: string) {
   return { model: isValidModelId(model) ? model : null, provider, endpoint: provider === 'claude' ? '' : endpoint, telegram }
 }
 
-async function observeProcess(name: string): Promise<{ pid: number; running: ProcessModel } | null | undefined> {
+async function observeProcess(name: string): Promise<Observation | null | undefined> {
   const pid = await getClaudePidForSessionAsync(sessionFor(name))
   if (pid === null) return null
   try {
@@ -138,8 +135,24 @@ async function observeProcess(name: string): Promise<{ pid: number; running: Pro
     const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ')
     const started = fields[19]
     if (fields[0] === 'Z' || !started || !/^\d+$/.test(started) || !environ) return undefined
-    return { pid, running: { identity: `${pid}:${started}`, ...processModelFromLaunch(environ, cmdline) } }
+    const configDir = /(?:^|\0)CLAUDE_CONFIG_DIR=([^\0]+)/.exec(environ)?.[1]
+    const contextTokens = Number(/(?:^|\0)CLAUDE_CODE_MAX_CONTEXT_TOKENS=(\d+)(?:\0|$)/.exec(environ)?.[1])
+    const transport = /(?:^|\0)ANTHROPIC_BASE_URL=([^\0]+)/.exec(environ)?.[1] ?? ''
+    const running = processModelFromLaunch(environ, cmdline)
+    return {
+      pid, procStart: started, configDir,
+      contextTokens: Number.isSafeInteger(contextTokens) && contextTokens > 0 ? contextTokens : null,
+      capacityManaged: transport.includes(modelCapacityPrefix) && !!running.endpoint && transport !== running.endpoint,
+      running: { identity: `${pid}:${started}`, ...running },
+    }
   } catch { return undefined }
+}
+
+export async function readRunningModelEndpoint(name: string): Promise<string | null> {
+  if (!verificationSupported(name)) return null
+  const process = await observeProcess(name)
+  if (!process) return null
+  return process.running.endpoint || builtInModelEndpoint('claude')
 }
 
 function matchesTarget(target: Target, running: ProcessModel): boolean {
@@ -161,27 +174,25 @@ export function modelSwitchPhase(
   return receiver === 'down' ? 'channel-down' : 'unverified'
 }
 
-export async function readModelSwitchStatus(name: string): Promise<{
-  saved: Model; running: Model | null; phase: ModelSwitchPhase
-} | null> {
+export async function readModelSwitchSnapshot(name: string, verifyReceiver = true): Promise<ModelSwitchSnapshot | null> {
   if (!verificationSupported(name)) return null
   const target = await savedModel(name)
   const attempt = readAttempt(name, target)
-  const observed = await observeProcess(name)
-  let running = observed === null ? null : observed?.running
+  let observed = await observeProcess(name)
   let receiver: PluginLiveness = 'unknown'
-  if (observed && matchesTarget(target, observed.running)) {
+  if (observed && matchesTarget(target, observed.running) && (verifyReceiver || !target.telegram)) {
     receiver = target.telegram ? await probeChannelPluginLivenessAsync(
       observed.pid, 'telegram', main(name) ? undefined : name, { strictTree: true, requireTelegramPoll: true },
     ) : 'alive'
     // A replacement while the receiver probe ran cannot confirm the old process.
     const after = await observeProcess(name)
     if (after?.running.identity !== observed.running.identity) {
-      running = after === null ? null : after?.running
+      observed = after
       receiver = 'unknown'
     }
   }
-  return {
+  const running = observed === null ? null : observed?.running
+  const state = {
     saved: { model: target.model, provider: target.provider, providerLabel: target.providerLabel },
     running: running ? {
       model: running.model, provider: running.provider,
@@ -189,6 +200,15 @@ export async function readModelSwitchStatus(name: string): Promise<{
     } : null,
     phase: modelSwitchPhase(target, running, receiver, attempt, Date.now()),
   }
+  return { state, target, observed }
+}
+
+export async function readModelSwitchStatus(name: string): Promise<ModelSwitchState | null> {
+  return (await readModelSwitchSnapshot(name))?.state ?? null
+}
+
+export async function observeAgentModelLaunch(name: string): Promise<Observation | null | undefined> {
+  return verificationSupported(name) ? observeProcess(name) : undefined
 }
 
 /** Keep the verification request across dashboard restarts. A failed launch

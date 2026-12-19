@@ -39,12 +39,12 @@ describe('agent create: the model id is checked before anything is created', () 
   const CREATE_SRC = readFileSync(join(__dirname, '..', 'web', 'agent-create.ts'), 'utf-8')
   const start = CREATE_SRC.indexOf('export async function createAgentFromSpec(')
   const handler = start < 0 ? '' : CREATE_SRC.slice(start, CREATE_SRC.indexOf('return { status: 200, body: { ok: true, name } }', start))
-  it('isValidModelId runs before scaffoldAgentDir and answers 400', () => {
+  it('validates the provider and model choice before scaffoldAgentDir and answers 400', () => {
     // The refusals live in checkAgentCreatable (agent-create.ts) since MIOAGENTINSTALL1114 PR-I0; the handler runs them
     // before the base writes (writeAgentBase, which holds the scaffold call).
     const CREATE = readFileSync(join(__dirname, '..', 'web', 'agent-create.ts'), 'utf-8')
     const checks = CREATE.slice(CREATE.indexOf('export async function checkAgentCreatable('), CREATE.indexOf('export interface AgentBase'))
-    const check = checks.indexOf('if (!isValidModelId(model)) return { status: 400, body: { error: new InvalidModelIdError(model).message } }')
+    const check = checks.indexOf('if (!validAgentModelChoice(model, customProvider)) return { status: 400, body: { error: new InvalidModelIdError(model).message } }')
     expect(start).toBeGreaterThan(0)
     expect(check).toBeGreaterThan(0)
     expect(check).toBeLessThan(checks.indexOf('refuseIfCliCannotLaunch(model)'))

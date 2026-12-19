@@ -7,7 +7,8 @@
 // texts of the refusals, and the order and the arguments of the writes, are pinned through the route
 // by agent-create-characterization.test.ts.
 import { existsSync } from 'node:fs'
-import { mayaFixedModelPrefix, mayaModel, mayaModelChoice } from '../../scripts/lib/maya.mjs'
+import { resolveLocalModelChoice } from '../../scripts/lib/maya.mjs'
+import { explicitModelChoice } from './model-provider.js'
 import { join } from 'node:path'
 import { logger } from '../logger.js'
 import { createAgentMessage } from '../db.js'
@@ -35,6 +36,9 @@ import { seedContextGuardForNewAgent } from './context-guard-store.js'
  * so an operator who just upgraded the CLI is not blocked by a stale reading.
  */
 export async function refuseIfCliCannotLaunch(model: string): Promise<Record<string, unknown> | null> {
+  const explicit = explicitModelChoice(model)
+  if (explicit && explicit.provider !== 'claude') return null
+  if (explicit) model = resolveModelId(explicit.model)
   const cli = await measureClaudeCliVersion({ fresh: true })
   if (!isModelUnsupportedByCli(model, cli.version)) return null
   const req = CLAUDE_MODEL_MIN_CLI[model.replace(/\[[^\]]*\]$/, '')]
@@ -259,8 +263,7 @@ export async function createAgentFromSpec(data: Record<string, unknown>, engine?
   if (refusal) return { status: refusal.status, body: refusal.body }
   let personalityModel = model
   if (!customProvider && engineConfig.engine !== 'codex') {
-    if (model === mayaModelChoice) personalityModel = mayaModel
-    else if (model.startsWith(mayaFixedModelPrefix)) personalityModel = model.slice(mayaFixedModelPrefix.length)
+    personalityModel = resolveLocalModelChoice(model)?.model ?? explicitModelChoice(model)?.model ?? model
   }
 
   // The codex preflight (inherited MCP shape, CODEX_HOME) is a refusal like the ones above: it runs

@@ -1,7 +1,10 @@
-import { rmSync } from 'node:fs'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MAIN_AGENT_ID } from '../config.js'
-import { processModelFromLaunch, readModelSwitchStatus, restartWithModelVerification } from '../web/model-switch-status.js'
+import { processModelFromLaunch, readModelSwitchSnapshot, readModelSwitchStatus, restartWithModelVerification } from '../web/model-switch-status.js'
+import { projectsDirFor } from '../web/active-model.js'
+import { readAgentModelPerformance } from '../web/model-performance.js'
 
 const fake = vi.hoisted(() => {
   const { mkdtempSync } = require('node:fs') as typeof import('node:fs')
@@ -13,6 +16,7 @@ const fake = vi.hoisted(() => {
     pid: 0,
     env: '',
     channel: vi.fn(),
+    health: vi.fn(),
   }
 })
 
@@ -24,6 +28,10 @@ const models: Record<string, { model: string; label: string; baseUrl: string }> 
 
 vi.mock('../config.js', async (load) => ({
   ...await load<typeof import('../config.js')>(), STORE_DIR: fake.store, CHANNEL_PROVIDER: 'telegram',
+}))
+vi.mock('../web/local-model-catalog.js', () => ({ readLocalModelEndpointHealth: (...args: unknown[]) => fake.health(...args) }))
+vi.mock('../db.js', async (load) => ({
+  ...await load<typeof import('../db.js')>(), getLastAgentQueueMeasurement: () => ({ ms: 3000, at: 4000 }),
 }))
 vi.mock('../web/main-local-model.js', () => ({ mainLocalModel: () => fake.choice === 'claude' ? null : models[fake.choice] }))
 vi.mock('../web/main-channel-configured.js', async (load) => ({
@@ -70,10 +78,53 @@ beforeEach(() => {
   fake.pid = 0
   fake.channel.mockReset()
   fake.channel.mockResolvedValue('alive')
+  fake.health.mockReset()
+  fake.health.mockResolvedValue({ reachable: true, checkedAt: 6000 })
 })
 afterAll(() => rmSync(fake.store, { recursive: true, force: true }))
 
 describe('saved model and Linux launch verification', () => {
+  it('distinguishes an unreachable saved endpoint, a pending restart, and a process with no answer yet', async () => {
+    const configDir = join(fake.store, 'claude-model-perf')
+    const sessions = join(configDir, 'sessions')
+    const cwd = '/test/main'
+    const messages = projectsDirFor(cwd, configDir)
+    const sessionId = 'c0a80101-0000-4000-8000-0123456789ab'
+    mkdirSync(sessions, { recursive: true })
+    mkdirSync(messages, { recursive: true })
+    writeFileSync(join(messages, sessionId + '.jsonl'), JSON.stringify({
+      sessionId, type: 'assistant', timestamp: new Date(5000).toISOString(),
+      message: { model: 'measured-maya', usage: { output_tokens: 8 }, content: ['message body'] },
+    }))
+    const launch = (provider: string, pid: number, startedAt: number) => {
+      running(provider, pid)
+      fake.env += `\0CLAUDE_CONFIG_DIR=${configDir}\0CLAUDE_CODE_MAX_CONTEXT_TOKENS=65536\0SECRET=private-secret`
+      writeFileSync(join(sessions, pid + '.json'), JSON.stringify({ cwd, pid, sessionId, procStart: '123', startedAt }))
+    }
+
+    launch('maya', 9091, 2000)
+    fake.choice = 'strata'
+    fake.health.mockResolvedValueOnce({ reachable: false, checkedAt: 6000 })
+    const snapshot = await readModelSwitchSnapshot(MAIN_AGENT_ID, false)
+    expect(snapshot?.state.phase).toBe('pending')
+    const measured = await readAgentModelPerformance(MAIN_AGENT_ID, snapshot)
+    expect(measured).toMatchObject({
+      response: { model: 'measured-maya', tokensPerSecond: null },
+      context: { tokens: 65536, source: 'process' },
+      endpoint: { status: 'unavailable', checkedAt: 6000 },
+      queue: { ms: 3000, at: 4000 },
+      turn: null,
+    })
+    expect(JSON.stringify(measured)).not.toMatch(/message body|private-secret/)
+    expect(fake.health).toHaveBeenLastCalledWith(models.strata.baseUrl)
+    expect(fake.channel).not.toHaveBeenCalled()
+
+    launch('strata', 9092, 5500)
+    expect(await readAgentModelPerformance(MAIN_AGENT_ID, await readModelSwitchSnapshot(MAIN_AGENT_ID, false)))
+      .toMatchObject({ response: null, endpoint: { status: 'reachable' } })
+    expect(await readAgentModelPerformance(MAIN_AGENT_ID, snapshot)).toMatchObject({ response: null })
+  })
+
   it.each([
     ['strata', 'claude'], ['claude', 'strata'], ['maya', 'strata'], ['strata', 'maya'],
   ])('keeps %s live until the saved %s session has a verified receiver', async (previous, next) => {

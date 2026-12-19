@@ -5,7 +5,7 @@
  * measured version -> unsupported models refused / disabled; unmeasured ->
  * nothing refused, hint shown.
  */
-import { describe, it, expect, beforeEach, afterAll } from 'vitest'
+import { describe, it, expect, beforeEach, afterAll, vi } from 'vitest'
 import { EventEmitter } from 'node:events'
 import { readFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
@@ -13,6 +13,10 @@ import { fileURLToPath } from 'node:url'
 import { tryHandleAgents, refuseIfCliCannotLaunch } from '../web/routes/agents.js'
 import { measureClaudeCliVersion, resetClaudeCliVersionCache, CLI_VERSION_OVERRIDE_ENV } from '../web/claude-cli-version.js'
 import type { RouteContext } from '../web/routes/types.js'
+
+vi.hoisted(() => vi.stubEnv('MARVEEN_MODEL_BACKEND', 'anthropic'))
+vi.mock('../web/local-model-catalog.js', () => ({ listLocalModels: async () => ({}) }))
+afterAll(() => vi.unstubAllEnvs())
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const REPO = join(__dirname, '..', '..')
@@ -145,7 +149,9 @@ describe('the writers are gated too (POST/PUT model)', () => {
     const src = readFileSync(join(REPO, 'src', 'web', 'routes', 'agents.ts'), 'utf8')
     const put = src.indexOf("if (data.model !== undefined) {")
     expect(put).toBeGreaterThan(-1)
-    expect(src.slice(put, put + 400)).toContain('refuseIfCliCannotLaunch(String(data.model))')
+    const write = src.indexOf('writeAgentModel(name, data.model,', put)
+    expect(write).toBeGreaterThan(put)
+    expect(src.slice(put, write)).toContain('await refuseIfCliCannotLaunch(')
     // The create checks live in agent-create.ts since MIOAGENTINSTALL1114 PR-I0: the gate is consulted there, and the
     // POST handler runs those checks. A codex-engine agent never runs the Claude CLI, so the gate skips it.
     const create = readFileSync(join(REPO, 'src', 'web', 'agent-create.ts'), 'utf8')
@@ -167,7 +173,7 @@ describe('the served client', () => {
   it('loadAvailableModels() applies the gate from data.claudeSupport, disables only non-current unsupported options, and shows the hint when unmeasured', () => {
     const start = appSource.indexOf('function applyClaudeCliGate(data)')
     expect(start).toBeGreaterThan(-1)
-    const end = appSource.indexOf('async function loadAvailableModels()', start)
+    const end = appSource.indexOf('async function loadAvailableModels(', start)
     const body = appSource.slice(start, end)
     expect(body).toContain('support.measured')
     expect(body).toContain('opt.disabled = opt.value !== current')

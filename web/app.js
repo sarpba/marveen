@@ -898,6 +898,7 @@ function renderStaticI18n() {
   // HOSTINGERI18NFU2: the model picker's CLI hint and "not launchable" suffix are drawn when /api/models/available
   // answers, which can be before the language is applied; the sweep above also resets the gated options' text.
   if (typeof applyClaudeCliGate === 'function' && lastAvailableModelsData) applyClaudeCliGate(lastAvailableModelsData)
+  if (lastModelPerformance) renderModelPerformance(lastModelPerformance)
 }
 
 // Initial render on page load.
@@ -3914,6 +3915,7 @@ function resetWizard() {
   agentName.value = ''
   agentDesc.value = ''
   agentModel.value = 'inherit'
+  document.getElementById('agentModelLocalId').value = ''
   document.getElementById('agentModelCustomModelId').value = ''
   updateCustomModelIdRow(agentModel)
   loadAvailableModels()
@@ -3975,6 +3977,8 @@ document.getElementById('wizardNextBtn').addEventListener('click', async () => {
   if (!name) { agentName.focus(); return }
   if (!desc) { agentDesc.focus(); return }
   if (customProvider && !customModelId) { customModelInput.focus(); showToast(t('agents.model.custom_model_required'), 'warn'); return }
+  const choice = readModelPickerChoice(agentModel)
+  if (!choice) return
 
   wizardStep = 2
   updateWizardUI()
@@ -3990,7 +3994,7 @@ document.getElementById('wizardNextBtn').addEventListener('click', async () => {
       body: JSON.stringify({
         name,
         description: desc,
-        model: customProvider ? customModelId : modelVal,
+        model: customProvider ? customModelId : choice,
         customProvider,
         profile: document.getElementById('agentProfile').value,
       }),
@@ -4536,7 +4540,7 @@ async function openMarveenDetail() {
   document.getElementById('agentDetailDesc').textContent = m.description || ''
   // The main agent's name is BOT_NAME in .env (the onboarding sets it), not an agent-config displayName.
   resetAgentRename(false)
-  document.getElementById('agentDetailModel').textContent = m.model || '-'
+  document.getElementById('agentDetailModel').textContent = m.selectedModel || m.model || '—'
   // CHANNELUNCONF1110: it said "connected" unconditionally, also on an install whose channel has no token.
   document.getElementById('agentDetailChStatus').innerHTML = m.mainChannelUnconfigured
     ? `<span class="tg-status"><span class="tg-dot"></span>${t('agents.channel.not_configured')}</span>`
@@ -4693,6 +4697,7 @@ function applyMarveenReadonlyMode(readOnly) {
     if (readOnly) loadMainAuthPanel()
   }
   document.getElementById('mainLocalModelGroup').hidden = !readOnly
+  if (readOnly) document.getElementById('agentModelMigration').hidden = true
   if (readOnly) loadMainLocalModelMenu()
   const note = document.getElementById('marveenReadonlyNote')
   if (note) note.hidden = !readOnly
@@ -5071,14 +5076,18 @@ async function openAgentDetail(agentName) {
   document.getElementById('agentDetailName').textContent = detailLabel
   document.getElementById('agentDetailDesc').textContent = currentAgent.description || ''
   resetAgentRename(true)
-  document.getElementById('agentDetailModel').textContent = currentAgent.activeModel || currentAgent.model || 'inherit'
+  document.getElementById('agentDetailModel').textContent = currentAgent.model || '—'
   document.getElementById('agentDetailModelRestarting').hidden = true
 
   const chConnected = agentOwnChannelConnected(currentAgent)
   document.getElementById('agentDetailChStatus').innerHTML = `<span class="tg-status"><span class="tg-dot ${chConnected ? 'connected' : 'disconnected'}"></span>${chConnected ? t('agents.channel.connected') : t('agents.channel.disconnected')}</span>`
 
   // Settings tab - load Ollama + DeepSeek + custom-provider models then set value
+  document.getElementById('agentModelMigration').hidden = true
+  document.getElementById('saveModelBtn').disabled = true
+  document.getElementById('editAgentModelLocalId').value = ''
   Promise.all([loadAvailableModels(), loadOllamaModels()]).then(() => {
+    if (currentAgent?.name !== agentName) return
     const sel = document.getElementById('editAgentModel')
     const mv = currentAgent.modelChoice || currentAgent.model || currentAgent.activeModel || 'claude-opus-4-8[1m]'
     const modelError = document.getElementById('editAgentModelLaunchError')
@@ -5110,10 +5119,13 @@ async function openAgentDetail(agentName) {
         const opt = document.createElement('option')
         opt.value = mv
         opt.className = 'dynamic-model-opt'
-        opt.textContent = currentAgent.modelChoice ? `Maya · ${currentAgent.model}` : `🔀 ${mv}`
+        opt.textContent = currentAgent.modelChoice ? `${localModelLabel(currentAgent.modelProvider)} · ${currentAgent.model}` : `🔀 ${mv}`
         sel.appendChild(opt)
       }
       sel.value = mv
+      const pinned = Array.from(sel.options).find(option => option.value === mv &&
+        providerForModelOption(option) === currentAgent.modelProvider)
+      if (pinned) pinned.selected = true
     }
     // PICKERCLIKAPU923: re-apply the CLI gate AFTER the value is set, so the
     // agent's current model is never the disabled option regardless of which
@@ -5122,6 +5134,8 @@ async function openAgentDetail(agentName) {
     if (lastAvailableModelsData) applyClaudeCliGate(lastAvailableModelsData)
     updateCustomModelIdRow(sel)
     markMissingCustomProvider(sel, customProviderId, customProviderId ? null : (mv.startsWith('custom:') ? mv : null))
+    renderModelMigrationPreview(currentAgent.modelMigration)
+    document.getElementById('saveModelBtn').disabled = false
   })
   populateProfileSelect(
     document.getElementById('editAgentProfile'),
@@ -5635,11 +5649,12 @@ document.getElementById('mainAuthApplyBtn').addEventListener('click', async () =
   }
   btn.disabled = true
   try {
-    const res = await fetch(`/api/agents/${encodeURIComponent(mainAgentId())}`, {
+    const res = await saveWithModelDestinationWarning(`/api/agents/${encodeURIComponent(mainAgentId())}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     })
+    if (!res) return
     const reply = await readActionReply(res)
     if (!reply.ok) {
       errorDiv.textContent = refusalReason(res, reply.body)
@@ -5663,40 +5678,63 @@ document.getElementById('mainAuthApplyBtn').addEventListener('click', async () =
 
 
 
-async function loadMainLocalModelMenu() {
+async function loadMainLocalModelMenu(refresh = false) {
   const select = document.getElementById('mainLocalModel')
   const button = document.getElementById('saveMainLocalModelBtn')
-  select.disabled = true
-  button.disabled = true
+  if (!refresh) {
+    select.disabled = true
+    button.disabled = true
+    document.getElementById('mainLocalModelLocalId').value = ''
+  }
   try {
-    const res = await fetch('/api/marveen/local-model')
+    const res = await fetch('/api/marveen/local-model' + (refresh ? '?refresh=1' : ''))
     if (!res.ok) throw new Error(t('common.error'))
     const data = await res.json()
+    const previous = refresh ? select.selectedOptions[0] : null
     const installLabel = data.install ? `${data.install.label} · ${data.install.model}` : t('agents.main_local_model.install')
-    select.replaceChildren(
-      new Option(installLabel, 'install'),
-      new Option(`${data.strata.label} · Qwen 3.8 · ${data.strata.baseUrl}`, 'strata'),
-    )
-    select.value = data.choice
-    select.disabled = false
-    button.disabled = false
+    const groups = ['maya', 'strata'].map(provider => {
+      const group = document.createElement('optgroup')
+      group.label = localModelLabel(provider)
+      const standard = data[provider]
+      const defaultOption = standard ? new Option(t('agents.local_models.default', { model: standard.model }),
+        provider === 'strata' ? 'strata' : standard.choice) : null
+      group.append(...localModelOptions(provider, data.localModels, defaultOption, standard?.choice))
+      return group
+    })
+    select.replaceChildren(new Option(installLabel, 'install'), ...groups)
+    if (data.current && !Array.from(select.options).some(option => option.value === data.choice)) {
+      select.append(new Option(`${data.current.label} · ${data.current.model}`, data.choice))
+    }
+    if (previous && !Array.from(select.options).some(option => option.value === previous.value)) select.append(previous)
+    select.value = previous?.value ?? data.choice
+    renderLocalModelCatalogStatus(select, data.localModels)
+    updateLocalModelIdRow(select)
+    if (!refresh) {
+      select.disabled = false
+      button.disabled = false
+    }
   } catch (err) {
     showToast(err.message, 'error')
   }
 }
 
+document.getElementById('mainLocalModel').addEventListener('change', event => updateLocalModelIdRow(event.currentTarget))
+
 document.getElementById('saveMainLocalModelBtn').addEventListener('click', async (event) => {
   const button = event.currentTarget
   const select = document.getElementById('mainLocalModel')
+  const choice = readModelPickerChoice(select)
+  if (!choice) return
   button.disabled = true
   select.disabled = true
   let saved = false
   try {
-    const res = await fetch('/api/marveen/local-model', {
+    const res = await saveWithModelDestinationWarning('/api/marveen/local-model', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ choice: select.value }),
+      body: JSON.stringify({ choice }),
     })
+    if (!res) return
     const reply = await readActionReply(res)
     if (!reply.ok) throw new Error(refusalReason(res, reply.body))
     saved = true
@@ -5769,24 +5807,24 @@ document.getElementById('marveenRestartBtn').addEventListener('click', async () 
 
 document.getElementById('agentStartBtn').addEventListener('click', async () => {
   if (!currentAgent) return
+  const name = currentAgent.name
   const btn = document.getElementById('agentStartBtn')
   btn.disabled = true
   btn.querySelector('.btn-text').hidden = true
   btn.querySelector('.btn-loading').hidden = false
 
   try {
-    const res = await fetch(`/api/agents/${encodeURIComponent(currentAgent.name)}/start`, { method: 'POST' })
+    const res = await fetch(`/api/agents/${encodeURIComponent(name)}/start`, { method: 'POST' })
     if (!res.ok) {
       const err = await res.json()
       throw new Error(err.error || t('agents.toast.start_failed'))
     }
     showToast(t('agents.toast.started'), 'success')
+    refreshModelSwitchState(name)
     // Refresh
-    const detailRes = await fetch(`/api/agents/${encodeURIComponent(currentAgent.name)}`)
-    if (detailRes.ok) {
-      currentAgent = await detailRes.json()
-      updateProcessControl(currentAgent)
-    }
+    const detailRes = await fetch(`/api/agents/${encodeURIComponent(name)}`)
+    const detail = detailRes.ok ? await detailRes.json() : null
+    if (detail && currentAgent?.name === name) { currentAgent = detail; updateProcessControl(detail) }
     loadAgents()
   } catch (err) {
     showToast(`${t('common.error')}: ${err.message}`, 'error')
@@ -5799,6 +5837,7 @@ document.getElementById('agentStartBtn').addEventListener('click', async () => {
 
 document.getElementById('agentStopBtn').addEventListener('click', async () => {
   if (!currentAgent) return
+  const name = currentAgent.name
   const confirmed = await confirmDialog({
     title: t('agents.confirm.stop_title'),
     message: t('agents.confirm.stop'),
@@ -5808,17 +5847,16 @@ document.getElementById('agentStopBtn').addEventListener('click', async () => {
   if (!confirmed) return
 
   try {
-    const res = await fetch(`/api/agents/${encodeURIComponent(currentAgent.name)}/stop`, { method: 'POST' })
+    const res = await fetch(`/api/agents/${encodeURIComponent(name)}/stop`, { method: 'POST' })
     if (!res.ok) {
       const err = await res.json()
       throw new Error(err.error || t('agents.toast.stop_failed'))
     }
     showToast(t('agents.toast.stopped'), 'success')
-    const detailRes = await fetch(`/api/agents/${encodeURIComponent(currentAgent.name)}`)
-    if (detailRes.ok) {
-      currentAgent = await detailRes.json()
-      updateProcessControl(currentAgent)
-    }
+    refreshModelSwitchState(name)
+    const detailRes = await fetch(`/api/agents/${encodeURIComponent(name)}`)
+    const detail = detailRes.ok ? await detailRes.json() : null
+    if (detail && currentAgent?.name === name) { currentAgent = detail; updateProcessControl(detail) }
     loadAgents()
   } catch (err) {
     showToast(`${t('common.error')}: ${err.message}`, 'error')
@@ -5983,32 +6021,87 @@ function setServerModelLabel(opt, m) {
   opt.textContent = key ? t(key) : m.label
 }
 
-async function loadAvailableModels() {
+function localModelLabel(provider) {
+  return provider === 'strata' ? 'Strata' : 'Maya'
+}
+
+function localModelOptions(provider, catalog, defaultOption, defaultChoice = defaultOption?.value) {
+  const options = defaultOption ? [defaultOption] : []
+  for (const model of catalog?.[provider]?.models ?? []) {
+    if (model.id !== defaultChoice) options.push(new Option(model.model, model.id))
+  }
+  options.push(new Option(t('agents.local_models.manual'), `local-manual:${provider}`))
+  return options
+}
+
+function renderLocalModelCatalogStatus(select, catalog) {
+  const status = document.getElementById(select.id + 'CatalogStatus')
+  if (!status || !catalog) return
+  const missing = ['maya', 'strata'].filter(provider => catalog[provider]?.status !== 'ok').map(localModelLabel)
+  status.textContent = missing.length ? t('agents.local_models.unavailable', { providers: missing.join(', ') }) : ''
+}
+
+function updateLocalModelIdRow(select) {
+  const input = document.getElementById(select.id + 'LocalId')
+  if (!input) return
+  input.hidden = !select.value.startsWith('local-manual:')
+  input.labels[0].hidden = input.hidden
+}
+
+function readModelPickerChoice(select, fallbackProvider) {
+  const value = select.value
+  if (value.startsWith('local-manual:')) {
+    const input = document.getElementById(select.id + 'LocalId')
+    const id = input.value.trim()
+    if (id) return `${value.slice('local-manual:'.length)}:model:${id}`
+    input.focus()
+    showToast(t('agents.local_models.id_required'), 'warn')
+    return null
+  }
+  const provider = providerForModelOption(select.selectedOptions[0]) || fallbackProvider
+  if (provider === 'claude') return `claude:${value}`
+  if (['deepseek', 'minimax', 'openrouter', 'ollama'].includes(provider)) return `provider:${provider}:${value}`
+  return value
+}
+
+function renderLocalModelGroups(select, data) {
+  for (const provider of ['maya', 'strata']) {
+    const group = select.querySelector(`.${provider}-models`)
+    const standard = provider === 'maya' ? data.mayaChoice : data.strataModel
+    if (!group || !standard) continue
+    const option = new Option(t('agents.local_models.default', { model: standard.model }), standard.id)
+    if (standard.baseUrl) option.title = standard.baseUrl
+    const previous = select.selectedOptions[0]?.parentElement === group ? select.selectedOptions[0] : null
+    const options = localModelOptions(provider, data.localModels, option)
+    if (previous && !options.some(item => item.value === previous.value)) options.splice(-1, 0, previous)
+    group.replaceChildren(...options)
+    group.hidden = false
+    if (previous) select.value = previous.value
+  }
+  renderLocalModelCatalogStatus(select, data.localModels)
+}
+
+for (const button of document.querySelectorAll('[data-refresh-local-models]')) {
+  button.addEventListener('click', async () => {
+    button.disabled = true
+    try {
+      if (button.dataset.refreshLocalModels === 'mainLocalModel') await loadMainLocalModelMenu(true)
+      else await loadAvailableModels(true)
+    } finally { button.disabled = false }
+  })
+}
+
+async function loadAvailableModels(refresh = false) {
   try {
-    const res = await fetch('/api/models/available')
-    if (!res.ok) return
+    const res = await fetch('/api/models/available' + (refresh ? '?refresh=1' : ''))
+    if (!res.ok) throw new Error(t('common.error'))
     const data = await res.json()
     for (const select of [document.getElementById('agentModel'), document.getElementById('editAgentModel')]) {
-      const group = select?.querySelector('.maya-models')
-      if (!group) continue
-      const strataGroup = select.querySelector('.strata-models')
-      if (strataGroup) {
-        strataGroup.hidden = !data.strataModel
-        if (data.strataModel && strataGroup.firstChild?.value !== data.strataModel.id) {
-          const option = new Option(data.strataModel.label, data.strataModel.id)
-          option.title = data.strataModel.baseUrl
-          strataGroup.replaceChildren(option)
-        }
-      }
-      group.hidden = !data.mayaChoice
-      select.querySelector('.claude-models').hidden = !!data.mayaModel
-      if (data.mayaChoice) {
-        const label = `Maya · ${data.mayaChoice.model}`
-        if (group.firstChild?.value !== data.mayaChoice.id || group.firstChild?.textContent !== label) {
-          group.replaceChildren(new Option(label, data.mayaChoice.id))
-        }
-      }
+      if (!select) continue
+      renderLocalModelGroups(select, data)
+      select.querySelector('.claude-models').hidden = !!data.mayaModel && select.id !== 'editAgentModel'
     }
+    if (refresh) return
     applyClaudeCliGate(data)
     const deepseekModels = Array.isArray(data.deepseek) ? data.deepseek : []
     const editGroup = document.getElementById('deepseekModelGroup')
@@ -6123,7 +6216,9 @@ async function loadAvailableModels() {
     updateCustomModelIdRow(document.getElementById('editAgentModel'))
     applySubAgentAuthAdvice(data.subAgentAuth)
     updateCustomModelIdRow(document.getElementById('agentModel'))
-  } catch { /* dashboard not available */ }
+  } catch {
+    if (refresh) showToast(t('common.error'), 'error')
+  }
 }
 
 // A provider deleted since the agent got it stays selected, so the agent's real setting shows, but the option and a
@@ -6615,6 +6710,7 @@ function onbAuthErrorText(d, router) {
 
 function updateCustomModelIdRow(selectEl) {
   if (!selectEl) return
+  updateLocalModelIdRow(selectEl)
   const isEdit = selectEl.id === 'editAgentModel'
   const rowId = isEdit ? 'editAgentModelCustomModelRow' : 'agentModelCustomModelRow'
   const row = document.getElementById(rowId)
@@ -6761,6 +6857,96 @@ let modelRestartPollName = null
 
 let modelSwitchTimer = null
 let modelSwitchRequest = 0
+var lastModelPerformance = null
+
+function renderModelCapacity(capacity) {
+  const panel = document.getElementById('agentModelCapacity')
+  panel.hidden = !capacity
+  if (!capacity) return
+  const providerName = provider => provider === 'strata' ? 'Strata' : 'Maya'
+  const number = new Intl.NumberFormat(document.documentElement.lang || undefined, { maximumFractionDigits: 2 })
+  const seconds = ms => t('agents.model_performance.seconds', { value: number.format(ms / 1000) })
+  const item = text => {
+    const li = document.createElement('li')
+    li.textContent = text
+    return li
+  }
+  document.getElementById('agentModelCapacityEndpoints').replaceChildren(...capacity.endpoints.map(endpoint =>
+    item(t('agents.model_capacity.endpoint', {
+      providers: endpoint.providers.map(providerName).join(' / '), address: endpoint.endpoint,
+      active: endpoint.active, limit: endpoint.limit, queued: endpoint.queued,
+    }))))
+  document.getElementById('agentModelCapacityWait').textContent = capacity.lastWait
+    ? t('agents.model_capacity.last_wait', { duration: seconds(capacity.lastWait.ms) })
+    : t('agents.model_capacity.no_wait')
+  document.getElementById('agentModelCapacityTasks').replaceChildren(...capacity.tasks.map(task => {
+    const label = task.agent === 'worker' ? t('agents.model_capacity.worker') : providerName(task.provider)
+    const li = item(t(`agents.model_capacity.task_${task.state}`, { label, duration: seconds(task.ageMs) }))
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.className = 'btn-secondary btn-compact'
+    button.textContent = t('agents.model_capacity.cancel')
+    button.dataset.modelCapacityId = task.id
+    li.append(button)
+    return li
+  }))
+  document.getElementById('agentModelCapacityDirect').hidden = capacity.managed !== false
+}
+
+document.getElementById('agentModelCapacityTasks').addEventListener('click', async event => {
+  const button = event.target.closest('[data-model-capacity-id]')
+  const agent = currentAgent?.name
+  if (!button || !agent) return
+  button.disabled = true
+  try {
+    const res = await fetch('/api/model-capacity/' + encodeURIComponent(button.dataset.modelCapacityId), { method: 'DELETE' })
+    if (!res.ok && res.status !== 404) {
+      const body = await res.json().catch(() => ({}))
+      throw new Error(body.error || t('common.error'))
+    }
+    refreshModelSwitchState(agent)
+  } catch (error) {
+    button.disabled = false
+    showToast(error.message, 'error')
+  }
+})
+
+function renderModelPerformance(reading) {
+  lastModelPerformance = reading
+  renderModelCapacity(reading?.performance?.capacity)
+  const panel = document.getElementById('agentModelPerformance')
+  const phaseLabel = document.getElementById('agentModelPerformancePhase')
+  panel.hidden = !reading
+  phaseLabel.hidden = true
+  if (!reading) return
+
+  const { performance, state } = reading
+  const { response, endpoint, context, queue, turn, selectedModel } = performance
+  const locale = document.documentElement.lang || undefined
+  const number = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 })
+  const time = at => at == null ? '' : new Date(at).toLocaleString(locale)
+  const seconds = sample => sample ? t('agents.model_performance.seconds', { value: number.format(sample.ms / 1000) }) : '—'
+  const show = (id, value) => { document.getElementById(id).textContent = value }
+
+  show('agentDetailModel', state?.saved ? modelSwitchLabel(state.saved) : (selectedModel || '—'))
+  show('agentResponseModel', response?.model || t('agents.model_performance.unmeasured'))
+  show('agentModelMeasuredAt', time(response?.at))
+  show('agentEndpointStatus', t(`agents.model_performance.${endpoint.status}`))
+  show('agentEndpointCheckedAt', time(endpoint.checkedAt))
+  show('agentModelWindow', context.tokens === null ? '—' : number.format(context.tokens))
+  show('agentModelWindowSource', t(`agents.model_performance.window_${context.source}`))
+  show('agentModelQueue', seconds(queue))
+  show('agentModelQueueAt', time(queue?.at))
+  show('agentModelTurn', seconds(turn))
+  show('agentModelTurnAt', time(turn?.at))
+  show('agentModelRate', response?.tokensPerSecond == null ? '—' : number.format(response.tokensPerSecond))
+  show('agentModelOutputTokens', response?.outputTokens == null ? '' :
+    t('agents.model_performance.output_tokens', { value: number.format(response.outputTokens) }))
+  if (state?.phase === 'pending' || state?.phase === 'checking') {
+    phaseLabel.textContent = t(`agents.model_performance.${state.phase}`)
+    phaseLabel.hidden = false
+  }
+}
 
 function modelSwitchLabel(model) {
   if (!model) return '—'
@@ -6777,17 +6963,28 @@ function refreshModelSwitchState(name, announce = false) {
     && agentDetailOverlay.classList.contains('active')
   // Keep the previous display if this is a refresh for the same agent.
   if (panel.dataset.agent !== name) panel.hidden = true
+  renderModelPerformance(null)
   const deadline = Date.now() + 135000
-  const check = async () => {
+  let awaitingAnnouncement = announce
+  const check = async (verify = true) => {
     if (!current()) return
     try {
-      const res = await fetch(`/api/agents/${encodeURIComponent(name)}/model-switch`, { cache: 'no-store' })
+      const res = await fetch(`/api/agents/${encodeURIComponent(name)}/model-switch?performance=${verify ? '1' : 'poll'}`, { cache: 'no-store' })
       if (!res.ok) throw new Error()
-      const state = await res.json()
+      const body = await res.json()
+      const reading = body?.performance ? body : null
       if (!current()) return
+      renderModelPerformance(reading)
+      const state = reading ? reading.state : body
       if (!state) {
         panel.hidden = true
-        if (announce) showToast(t('agents.model_switch.unverified'), 'warn')
+        if (awaitingAnnouncement) showToast(t('agents.model_switch.unverified'), 'warn')
+        awaitingAnnouncement = false
+        if (reading) modelSwitchTimer = setTimeout(() => check(false), 15000)
+        return
+      }
+      if (!verify && state.phase !== 'checking') {
+        modelSwitchTimer = setTimeout(() => check(false), 15000)
         return
       }
       panel.dataset.agent = name
@@ -6798,20 +6995,26 @@ function refreshModelSwitchState(name, announce = false) {
       const message = t(`agents.model_switch.${phase}`)
       document.getElementById('agentModelSwitchMessage').textContent = message
       document.getElementById('agentDetailModelRestarting').hidden = phase !== 'checking'
-      document.getElementById('agentDetailModel').textContent = state.running?.model || '—'
       if (phase === 'stopped' || phase === 'ready') {
         document.getElementById('processDot').className = `process-dot ${phase === 'ready' ? 'running' : 'stopped'}`
         document.getElementById('processLabel').textContent = t(phase === 'ready' ? 'agents.status.running' : 'agents.status.stopped')
       }
       if (phase === 'checking') {
         modelSwitchTimer = setTimeout(check, 2000)
-      } else if (announce) {
-        showToast(message, phase === 'ready' ? 'success' : 'warn')
+      } else {
+        if (awaitingAnnouncement) showToast(message, phase === 'ready' ? 'success' : 'warn')
+        awaitingAnnouncement = false
+        modelSwitchTimer = setTimeout(() => check(false), 15000)
       }
     } catch {
       if (!current()) return
-      if (announce && Date.now() < deadline) modelSwitchTimer = setTimeout(check, 2000)
-      else if (announce) showToast(t('agents.model_switch.unverified'), 'warn')
+      renderModelPerformance(null)
+      if (awaitingAnnouncement && Date.now() < deadline) modelSwitchTimer = setTimeout(check, 2000)
+      else {
+        if (awaitingAnnouncement) showToast(t('agents.model_switch.unverified'), 'warn')
+        awaitingAnnouncement = false
+        modelSwitchTimer = setTimeout(() => check(false), 15000)
+      }
     }
   }
   void check()
@@ -6860,7 +7063,7 @@ function startModelRestartPolling(name, expectedModel, triggeredAt) {
           currentAgent.model = data.model
           currentAgent.running = !!data.running
           currentAgent.session = data.session
-          display.textContent = displayModel
+          display.textContent = data.model || '—'
         }
         badge.hidden = true
         processDot.className = 'process-dot running'
@@ -6881,26 +7084,101 @@ document.getElementById('editAgentModel').addEventListener('change', () => {
   document.getElementById('editAgentModelProviderMissing').hidden = sel.selectedOptions[0]?.dataset.deleted !== '1'
 })
 
+async function saveWithModelDestinationWarning(path, init) {
+  const url = path + (path.includes('?') ? '&' : '?') + 'checkModelDestination=1'
+  const res = await fetch(url, init)
+  if (res.status !== 409) return res
+  const warning = await res.clone().json().catch(() => null)
+  if (warning?.code !== 'external-model-destination') return res
+  const accepted = await confirmDialog({
+    title: t('agents.model_destination.title'),
+    message: t('agents.model_destination.body', { destination: warning.destination }),
+    okLabel: t('agents.model_destination.confirm'),
+  })
+  if (!accepted) return null
+  const headers = new Headers(init.headers)
+  headers.set('X-Marveen-Model-Destination', warning.confirmation)
+  return fetch(url, { ...init, headers })
+}
+
+function providerForModelOption(option) {
+  const group = option?.closest('optgroup')
+  if (group?.classList.contains('claude-models')) return 'claude'
+  const groups = {
+    deepseekModelGroup: 'deepseek', minimaxModelGroup: 'minimax', ollamaModelGroup: 'ollama',
+    openrouterAutoGroup: 'openrouter', openrouterManualGroup: 'openrouter',
+    agentModelDeepseekGroup: 'deepseek', agentModelMinimaxGroup: 'minimax', agentModelOllamaGroup: 'ollama',
+    agentModelOpenrouterAutoGroup: 'openrouter', agentModelOpenrouterManualGroup: 'openrouter',
+  }
+  return groups[group?.id] || null
+}
+
+function renderModelMigrationPreview(preview) {
+  const panel = document.getElementById('agentModelMigration')
+  const message = document.getElementById('agentModelMigrationMessage')
+  const button = document.getElementById('useModelMigrationChoice')
+  if (!preview || preview.status === 'preserved') { panel.hidden = true; return }
+  panel.hidden = false
+  button.hidden = preview.status !== 'proposal'
+  const provider = preview.proposed?.modelProvider === 'strata' ? 'Strata' : 'Maya'
+  message.textContent = t(`agents.model_migration.${preview.status}`, {
+    old: preview.model || '—', provider, model: preview.proposed?.model || '—',
+  })
+  if (preview.status === 'choose') {
+    const select = document.getElementById('editAgentModel')
+    const placeholder = new Option(t('agents.model_migration.select'), '')
+    placeholder.className = 'dynamic-model-opt'
+    placeholder.disabled = true
+    select.prepend(placeholder)
+    placeholder.selected = true
+  }
+}
+
+document.getElementById('useModelMigrationChoice').addEventListener('click', () => {
+  const preview = currentAgent?.modelMigration
+  if (preview?.status !== 'proposal') return
+  const select = document.getElementById('editAgentModel')
+  if (!Array.from(select.options).some(option => option.value === preview.choice)) {
+    const option = new Option(`${localModelLabel(preview.proposed.modelProvider)} · ${preview.proposed.model}`, preview.choice)
+    option.className = 'dynamic-model-opt'
+    select.appendChild(option)
+  }
+  select.value = preview.choice
+  updateCustomModelIdRow(select)
+})
+
 document.getElementById('saveModelBtn').addEventListener('click', async () => {
   if (!currentAgent || currentAgent.role === 'main') return
-  const selectVal = document.getElementById('editAgentModel').value
+  const select = document.getElementById('editAgentModel')
+  const selectVal = select.value
+  if (!selectVal) { select.focus(); showToast(t('agents.model_migration.select'), 'warn'); return }
   const isCustom = selectVal.startsWith('custom:')
   const customProviderId = isCustom ? selectVal.slice('custom:'.length) : null
   // The model id is required with a custom provider: the picker value ("custom:<id>") used to be saved as the model.
   const customModelInput = document.getElementById('editAgentModelCustomModelId')
   const customModelId = isCustom ? customModelInput.value.trim() : ''
   if (isCustom && !customModelId) { customModelInput.focus(); showToast(t('agents.model.custom_model_required'), 'warn'); return }
-  const newModel = isCustom ? customModelId : selectVal
+  const fallbackProvider = selectVal === currentAgent.model ? currentAgent.modelProvider : null
+  const newModel = isCustom ? customModelId : readModelPickerChoice(select, fallbackProvider)
+  if (!newModel) return
   const name = currentAgent.name
   try {
-    const res = await fetch(`/api/agents/${encodeURIComponent(name)}`, {
+    const res = await saveWithModelDestinationWarning(`/api/agents/${encodeURIComponent(name)}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ model: newModel, customProvider: customProviderId }),
     })
-    if (!res.ok) throw new Error()
-    const saved = await res.json()
-    if (currentAgent?.name === name) currentAgent.model = saved.model || newModel
+    if (!res) return
+    const reply = await readActionReply(res)
+    if (!reply.ok) throw new Error(refusalReason(res, reply.body))
+    const saved = reply.body
+    if (currentAgent?.name === name) {
+      currentAgent.model = saved.model || newModel
+      currentAgent.modelChoice = saved.modelChoice
+      currentAgent.modelProvider = saved.modelProvider
+      currentAgent.modelMigration = null
+      renderModelMigrationPreview(null)
+    }
     markFieldSaved(customModelInput)
     const triggeredAt = Math.floor(Date.now() / 1000)
     document.getElementById('agentDetailModelRestarting').hidden = false
@@ -6923,9 +7201,9 @@ document.getElementById('saveModelBtn').addEventListener('click', async () => {
       refreshModelSwitchState(name, true)
       return
     }
-    const activeModel = !isCustom && newModel.startsWith('strata:') ? newModel.slice('strata:'.length) : (saved.model || newModel)
+    const activeModel = saved.model || newModel
     startModelRestartPolling(name, activeModel, triggeredAt)
-  } catch { showToast(t('common.error_save'), 'error') }
+  } catch (err) { showToast(err.message || t('common.error_save'), 'error') }
 })
 
 document.getElementById('modelSuggestBtn').addEventListener('click', async () => {
@@ -21293,11 +21571,12 @@ function openAddProviderModal(container, editProvider = null) {
       : null
     if (missing) { overlay.querySelector(missing[0]).focus(); showToast(t(missing[1]), 'warn'); return }
     try {
-      const r = await fetch('/api/custom-providers', {
+      const r = await saveWithModelDestinationWarning('/api/custom-providers', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id, label, baseUrl, authHeader, vaultKey }),
       })
+      if (!r) return
       if (!r.ok) {
         const err = await r.json().catch(() => ({}))
         showToast(err.error || t('providers.toast.save_error'), 'error')
@@ -21388,9 +21667,20 @@ function buildSettingRow(def) {
       valueInput.appendChild(o)
     }
     if (def.key === 'MARVEEN_WORKER_MODEL_FAST' && !def.valueSet.includes(originalValue)) {
-      const saved = new Option(t('settings.worker_model.unavailable', { model: originalValue }), originalValue)
-      saved.disabled = true
+      const local = /^(maya|strata):model:(.+)$/.exec(originalValue)
+      const label = local ? `${localModelLabel(local[1])} · ${local[2]}` : t('settings.worker_model.unavailable', { model: originalValue })
+      const saved = new Option(label, originalValue)
+      saved.disabled = !local
       valueInput.prepend(saved)
+    }
+    if (def.key === 'MARVEEN_WORKER_MODEL_FAST') {
+      for (const provider of ['maya', 'strata']) {
+        for (const model of lastAvailableModelsData?.localModels?.[provider]?.models ?? []) {
+          if (!Array.from(valueInput.options).some(option => option.value === model.id)) {
+            valueInput.add(new Option(`${localModelLabel(provider)} · ${model.model}`, model.id))
+          }
+        }
+      }
     }
     valueInput.value = originalValue
   } else if (def.type === 'boolean') {
@@ -21456,7 +21746,8 @@ async function removeSettingOverride(row) {
   const errorEl = row.querySelector('.settings-row-error')
   if (errorEl) errorEl.textContent = ''
   try {
-    const res = await fetch('/api/settings/' + encodeURIComponent(def.key), { method: 'DELETE' })
+    const res = await saveWithModelDestinationWarning('/api/settings/' + encodeURIComponent(def.key), { method: 'DELETE' })
+    if (!res) return { ok: false, cancelled: true }
     const data = await res.json().catch(() => ({}))
     if (!res.ok) {
       if (errorEl) errorEl.textContent = data.error || 'Hiba'
@@ -21663,10 +21954,12 @@ async function resetSettingsGroupToDefault(group) {
   const btn = group.querySelector('.settings-reset-tab-btn')
   if (btn) btn.disabled = true
   let failed = 0
+  let cancelled = false
   let needsRestart = false
   for (const row of rows) {
     const result = await removeSettingOverride(row)
-    if (!result.ok) failed++
+    if (result.cancelled) cancelled = true
+    else if (!result.ok) failed++
     else if (result.requiresRestart) needsRestart = true
   }
   refreshSettingsGroupReset(group)
@@ -21674,7 +21967,7 @@ async function resetSettingsGroupToDefault(group) {
   loadClaudePlansReadiness()
   if (failed) {
     showToast(t('settings.toast.reset_tab_partial'), { kind: 'error', duration: 6000 })
-  } else {
+  } else if (!cancelled) {
     const base = t('settings.toast.reset_tab')
     showToast(needsRestart ? base + ' ' + t('settings.toast.reset_restart_suffix') : base, needsRestart ? 'warn' : 'success')
   }
@@ -21687,16 +21980,18 @@ async function saveAllSettings() {
 
   const errors = []
   let needsRestart = false
+  let cancelled = false
 
   for (const [key, { input, type, errorEl }] of settingsDirty) {
     errorEl.textContent = ''
     const raw = type === 'int' ? Number(input.value) : settingInputValue(input, type)
     try {
-      const res = await fetch('/api/settings', {
+      const res = await saveWithModelDestinationWarning('/api/settings', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ key, value: raw }),
       })
+      if (!res) { cancelled = true; continue }
       const data = await res.json().catch(() => ({}))
       if (!res.ok) {
         errorEl.textContent = data.error || 'Hiba'
@@ -21731,7 +22026,7 @@ async function saveAllSettings() {
   loadClaudePlansReadiness()
   if (errors.length) {
     showToast(t('settings.toast.partial_error'), 'error')
-  } else {
+  } else if (!cancelled) {
     showToast(needsRestart ? t('settings.toast.saved_restart') : t('settings.toast.saved'), needsRestart ? 'warn' : 'success')
   }
 }

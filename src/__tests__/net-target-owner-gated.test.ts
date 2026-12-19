@@ -25,6 +25,7 @@ const { SESSION_COOKIE_NAME } = await import('../web/auth-gate.js')
 const notice = await import('../net-target-notice.js')
 
 const TARGETS = ['DASHBOARD_PUBLIC_URL', 'AGENT_API_ORIGIN', 'AGENT_LOCAL_BASE_URL', 'OLLAMA_URL', 'EMBED_URL']
+const MODEL_ENDPOINTS = ['MAYA_BASE_URL', 'STRATA_BASE_URL']
 
 type Auth = { kind: 'token' | 'session' | 'device'; scope?: 'full' | 'operator'; user?: string }
 async function call(method: 'POST' | 'DELETE', path: string, body: unknown, auth: Auth, headers: Record<string, string> = {}) {
@@ -48,9 +49,9 @@ beforeEach(() => {
 })
 
 describe('registry: the five targets are ownerGated, NOT loosens (their .env stays)', () => {
-  it('exactly the five network targets carry the flag', () => {
-    // The QUOTA_* keys are owner-gated too, for their own reason (quota-notice-settings.test.ts): not network targets.
-    expect(registry.SETTINGS_REGISTRY.filter((d) => d.ownerGated && !d.key.startsWith('QUOTA_')).map((d) => d.key).sort()).toEqual([...TARGETS].sort())
+  it('guards network targets and local model endpoint overrides', () => {
+    const keys = registry.SETTINGS_REGISTRY.filter((d) => d.ownerGated).map((d) => d.key)
+    expect(keys).toEqual(expect.arrayContaining([...TARGETS, ...MODEL_ENDPOINTS]))
   })
   it('exactly the five carry netTarget: an owner-gated switch is no network target (QUOTANOTICE1126)', () => {
     expect(registry.SETTINGS_REGISTRY.filter((d) => d.netTarget).map((d) => d.key).sort()).toEqual([...TARGETS].sort())
@@ -66,7 +67,7 @@ describe('registry: the five targets are ownerGated, NOT loosens (their .env sta
 })
 
 describe('route: any change of a target needs the owner', () => {
-  it.each(TARGETS)('%s: the shared token gets 403 for a set and a reset; the value stays', async (key) => {
+  it.each([...TARGETS, ...MODEL_ENDPOINTS])('%s: the shared token gets 403 for a set and a reset; the value stays', async (key) => {
     settings.set(key, 'http://127.0.0.1:1')
     const r = await call('POST', '/api/settings', { key, value: 'http://example.test:9' }, { kind: 'token' })
     expect(r.status).toBe(403)
@@ -76,12 +77,37 @@ describe('route: any change of a target needs the owner', () => {
     expect(settings.get(key)).toBe('http://127.0.0.1:1')
   })
 
-  it.each(TARGETS)('%s: the owner session may set and reset it', async (key) => {
+  it.each([...TARGETS, ...MODEL_ENDPOINTS])('%s: the owner session may set and reset it', async (key) => {
     const owner = { kind: 'session' as const, user: 'owner' }
     expect((await call('POST', '/api/settings', { key, value: 'http://example.test:9' }, owner, { cookie: ownerCookie() })).status).toBe(200)
     expect(settings.get(key)).toBe('http://example.test:9')
     expect((await call('DELETE', `/api/settings/${key}`, undefined, owner, { cookie: ownerCookie() })).status).toBe(200)
   })
+
+  it('keeps the original endpoint until the owner confirms a change to an external URL', async () => {
+    const previous = 'http://127.0.0.1:8080'
+    for (const key of MODEL_ENDPOINTS) settings.set(key, previous)
+    const owner = { kind: 'session' as const, user: 'owner' }
+    const path = '/api/settings?checkModelDestination=1'
+    const headers = { cookie: ownerCookie() }
+    const body = { key: 'MAYA_BASE_URL', value: 'https://models.example.test:8443/maya/' }
+    const warning = await call('POST', path, body, owner, headers)
+    expect(warning).toMatchObject({ status: 409, body: { destination: 'https://models.example.test:8443' } })
+    expect(settings.get(body.key)).toBe(previous)
+    const confirmed = { ...headers, 'x-marveen-model-destination': warning.body.confirmation }
+    expect((await call('POST', path, { ...body, key: 'STRATA_BASE_URL' }, owner, confirmed)).status).toBe(409)
+    expect((await call('POST', path, body, owner, confirmed)).status).toBe(200)
+    expect(settings.get(body.key)).toBe(body.value)
+  })
+
+  it.each(['localhost:8080', 'file:///tmp/service', 'http://user:pass@host.test/', 'http://host.test/path?key=abc', 'http://host.test/#fragment'])(
+    'rejects %s as a model base URL', async value => {
+      const owner = { kind: 'session' as const, user: 'owner' }
+      const r = await call('POST', '/api/settings', { key: 'STRATA_BASE_URL', value }, owner, { cookie: ownerCookie() })
+      expect(r.status).toBe(400)
+      expect(settings.has('STRATA_BASE_URL')).toBe(false)
+    },
+  )
 
   it('REGRESSION: a loosens key is unchanged (the token may tighten, not loosen)', async () => {
     expect((await call('POST', '/api/settings', { key: 'BASH_SANDBOX_AGENTS', value: 'soma' }, { kind: 'token' })).status).toBe(200)

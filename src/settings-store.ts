@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, watch, type FSWatcher } from 'node
 import { join } from 'node:path'
 import { STORE_DIR } from './config.js'
 import { readEnvFile } from './env.js'
+import { isLocalModelEndpointSetting, localModelEndpointFromEnv } from '../scripts/lib/maya.mjs'
 import { atomicWriteFileSync } from './web/atomic-write.js'
 import {
   SETTINGS_REGISTRY, envValueTightens, getSettingDefinition, isOverridesOnly, validateSettingValue, type SettingDefinition,
@@ -128,7 +129,7 @@ export function getEffectiveSettingSource(key: string): { value: string | number
 // The .env layer for one key. An overrides-only key's line counts only when it tightens the default; a loosening
 // line is IGNORED, and getIgnoredEnvKeys names it (the name only, never the value).
 function envLayer(def: SettingDefinition, key: string): { value?: string; ignored: boolean } {
-  const envValue = readEnvFile([key])[key]
+  const envValue = isLocalModelEndpointSetting(key) ? localModelEndpointFromEnv(key) : readEnvFile([key])[key]
   if (envValue === undefined) return { ignored: false }
   if (envLineIgnored(def, envValue)) return { ignored: true }
   return { value: envValue, ignored: false }

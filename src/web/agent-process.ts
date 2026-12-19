@@ -1,4 +1,4 @@
-import { isKnownMayaModel, mayaEnabled, mayaModel, mayaShellEnvFor, strataModelChoice, strataShellEnv } from '../../scripts/lib/maya.mjs'
+import { isKnownMayaModel, localModelShellEnv, mayaEnabled, resolveLocalModelChoice } from '../../scripts/lib/maya.mjs'
 import { CHANNEL_TOKEN_UNSET, codexRelayDir } from './agent-engine.js'
 import { existsSync, readFileSync, mkdirSync, writeFileSync, readdirSync, lstatSync, symlinkSync, rmSync, realpathSync, renameSync, statSync, chmodSync, mkdtempSync, unlinkSync, readlinkSync, openSync, fstatSync, readSync, closeSync, fchmodSync, constants, constants as fsConstants } from 'node:fs'
 import { encodeClaudeProjectDir, projectDirHasSession } from '../claude-project-dir.js'
@@ -8,6 +8,7 @@ import { execFile, execFileSync, spawn } from 'node:child_process'
 import { brokerExecFile, brokerExecFileSync, isReadOnlyTmuxChain, spawnBrokerActive } from './spawn-broker.js'
 import { randomBytes } from 'node:crypto'
 import { AGENT_LOCAL_BASE_URL } from '../config.js'
+import { builtInModelEndpoint, legacyModelProvider, type BuiltInModelProvider } from './model-provider.js'
 import { makeLazyBinResolver } from '../platform.js'
 import { logger } from '../logger.js'
 import {
@@ -2042,13 +2043,12 @@ export function shSingleQuote(value: string): string {
  * amit a hivo a `launchSecretRef`-fel allit elo. Egy jovobeli ag, ami megint az erteket akarna
  * beirni, eloszor a PARAMETER TIPUSAT kellene visszaallitsa -- az pedig latszik a review-ban.
  */
-export type ProviderKind = 'strata' | 'maya' | 'claude' | 'deepseek' | 'minimax' | 'openrouter' | 'ollama' | 'custom'
+export type ProviderKind = BuiltInModelProvider | 'custom'
 
-function builtInLocalProvider(model: string, provider?: 'maya' | 'claude'): string {
-  if (provider === 'maya') return mayaShellEnvFor(model)
-  if (provider === 'claude') return ''
-  if (model === strataModelChoice) return strataShellEnv
-  return mayaEnabled && model === mayaModel ? mayaShellEnvFor(model) : ''
+function builtInLocalProvider(model: string, provider?: BuiltInModelProvider) {
+  if (provider) return provider === 'maya' || provider === 'strata' ? resolveLocalModelChoice(model, { provider }) : null
+  return resolveLocalModelChoice(model) ??
+    (legacyModelProvider(model) === 'maya' ? resolveLocalModelChoice(model, { provider: 'maya' }) : null)
 }
 
 export function resolveProviderEnv(
@@ -2056,7 +2056,8 @@ export function resolveProviderEnv(
   /** A titok SHELL-HIVATKOZASA (pl. `"$(cat '/ut')"`), NEM az erteke. Lasd `launchSecretRef`. */
   secretShellRef: (id: string) => string | null,
   customProviderDef?: CustomProviderDef | null,
-  builtInProvider?: 'maya' | 'claude',
+  builtInProvider?: BuiltInModelProvider,
+  capacityAgent?: string,
 ): { provider: ProviderKind; exportsStr: string } {
   // Generic custom-provider env: built from the provider definition stored in
   // store/custom-providers.json. Only Anthropic-Messages-compatible endpoints
@@ -2088,25 +2089,20 @@ export function resolveProviderEnv(
     }
   }
   const local = builtInLocalProvider(model, builtInProvider)
-  if (local) return { provider: local === strataShellEnv ? 'strata' : 'maya', exportsStr: local + ' && ' }
+  if (local) return { provider: local.provider, exportsStr: localModelShellEnv(local, capacityAgent) + ' && ' }
   if (builtInProvider === 'claude' && !model.startsWith('claude-')) throw new Error('The saved model does not match the Claude provider.')
   if (!builtInProvider && isKnownMayaModel(model)) throw new Error('Ambiguous Maya model. Select the model provider explicitly.')
-  const isClaude = model.startsWith('claude-')
-  const isDeepseek = model.startsWith('deepseek-')
-  const isMinimax = model.startsWith('minimax-')
-  // OpenRouter model ids are `provider/model` (contain '/'); Ollama tags use
-  // ':' and no '/'. This discriminator keeps OpenRouter ids off the Ollama path.
-  const isOpenRouter = !isClaude && !isDeepseek && !isMinimax && model.includes('/')
-  const isOllama = !isClaude && !isDeepseek && !isMinimax && !isOpenRouter
+  const provider = builtInProvider ?? legacyModelProvider(model)
+  const endpoint = builtInModelEndpoint(provider)
 
-  if (isDeepseek) {
+  if (provider === 'deepseek') {
     const keyRef = secretShellRef('DEEPSEEK_API_KEY') ?? '""'
     return {
       provider: 'deepseek',
-      exportsStr: `export ANTHROPIC_AUTH_TOKEN=${keyRef} && export ANTHROPIC_BASE_URL=https://api.deepseek.com/anthropic && export ANTHROPIC_MODEL=${shSingleQuote(model)} && `,
+      exportsStr: `export ANTHROPIC_AUTH_TOKEN=${keyRef} && export ANTHROPIC_BASE_URL=${endpoint} && export ANTHROPIC_MODEL=${shSingleQuote(model)} && `,
     }
   }
-  if (isMinimax) {
+  if (provider === 'minimax') {
     const keyRef = secretShellRef('MINIMAX_API_KEY') ?? '""'
     // MiniMax's own /anthropic compat layer misreports a 200K context window in
     // its model metadata instead of M3's real 1M (MiniMax-AI/MiniMax-M2.7#46,
@@ -2117,20 +2113,20 @@ export function resolveProviderEnv(
     // of the compat layer's wrong one.
     return {
       provider: 'minimax',
-      exportsStr: `export ANTHROPIC_AUTH_TOKEN=${keyRef} && export ANTHROPIC_BASE_URL=https://api.minimax.io/anthropic && export ANTHROPIC_MODEL=${shSingleQuote(model)} && export CLAUDE_CODE_MAX_CONTEXT_TOKENS=1000000 && `,
+      exportsStr: `export ANTHROPIC_AUTH_TOKEN=${keyRef} && export ANTHROPIC_BASE_URL=${endpoint} && export ANTHROPIC_MODEL=${shSingleQuote(model)} && export CLAUDE_CODE_MAX_CONTEXT_TOKENS=1000000 && `,
     }
   }
-  if (isOpenRouter) {
+  if (provider === 'openrouter') {
     // Anthropic-compatible endpoint at https://openrouter.ai/api (the SDK appends /v1/messages).
     const keyRef = secretShellRef('openrouter-fleet-key') ?? '""'
     return {
       provider: 'openrouter',
       // A 1M OpenRouter model needs the CLI told the real window (it caps unknown
       // ids at 200k); context-guard.ts reads the same predicate, the two are a pair.
-      exportsStr: `export ANTHROPIC_AUTH_TOKEN=${keyRef} && export ANTHROPIC_BASE_URL=https://openrouter.ai/api && export ANTHROPIC_MODEL=${shSingleQuote(model)} && ${isOpenRouterOneMillionModel(model) ? 'export CLAUDE_CODE_MAX_CONTEXT_TOKENS=1000000 && ' : ''}`,
+      exportsStr: `export ANTHROPIC_AUTH_TOKEN=${keyRef} && export ANTHROPIC_BASE_URL=${endpoint} && export ANTHROPIC_MODEL=${shSingleQuote(model)} && ${isOpenRouterOneMillionModel(model) ? 'export CLAUDE_CODE_MAX_CONTEXT_TOKENS=1000000 && ' : ''}`,
     }
   }
-  if (isOllama) {
+  if (provider === 'ollama') {
     return {
       provider: 'ollama',
       // AGENT_LOCAL_BASE_URL, not OLLAMA_URL: this endpoint only has to speak
@@ -2539,8 +2535,8 @@ export function agentHasChannel(name: string): boolean {
   return false
 }
 
-function strataTelegramUserError(name: string, model: string): string | null {
-  if (model !== strataModelChoice || SUBAGENT_INBOX_TEE || readAgentCustomProvider(name)) return null
+function strataTelegramUserError(name: string, provider?: BuiltInModelProvider): string | null {
+  if (provider !== 'strata' || SUBAGENT_INBOX_TEE || readAgentCustomProvider(name)) return null
   const runAsUser = readAgentRunAsUser(name)
   if (!runAsUser || runAsUser === userInfo().username || readAgentRemoteHost(name)) return null
   const telegram = resolveAgentProvider(name) === 'telegram'
@@ -3004,12 +3000,13 @@ export async function startAgentProcess(name: string, opts: StartOpts = {}): Pro
   // token (see agent-oauth-token-file.ts). Absent field -> 'unset' -> every
   // branch below runs exactly as before.
   const resolvedModel = resolveAgentModelDetailed(name)
-  const modelError = resolvedModel.launchError ?? strataTelegramUserError(name, resolvedModel.model)
+  const modelError = resolvedModel.launchError ?? strataTelegramUserError(name, resolvedModel.provider)
   if (modelError) return { ok: false, error: modelError }
   const customProviderId = readAgentCustomProvider(name)
-  const localProviderEnv = customProviderId ? '' : builtInLocalProvider(resolvedModel.model, resolvedModel.provider)
-  const usesLocalModel = localProviderEnv !== ''
-  const usesStrata = localProviderEnv === strataShellEnv
+  const localModel = customProviderId ? null : builtInLocalProvider(resolvedModel.model, resolvedModel.provider)
+  const localProviderEnv = localModel ? localModelShellEnv(localModel) : ''
+  const usesLocalModel = localModel !== null
+  const usesStrata = localModel?.provider === 'strata'
   const ownOauth = usesLocalModel ? { kind: 'unset' as const } : decideOwnOauthToken({
     rawConfigJson: readFileOr(join(dir, 'agent-config.json'), '{}'),
     isMainAgent: name === MAIN_AGENT_ID,
@@ -3018,7 +3015,7 @@ export async function startAgentProcess(name: string, opts: StartOpts = {}): Pro
     // customProvider wins over every model pattern, and for the rest the
     // resolved model must start with claude-.
     isCustomProvider: customProviderId !== null,
-    isClaudeModel: resolveOpenRouterModel(resolvedModel.model).startsWith('claude-'),
+    isClaudeModel: (resolvedModel.provider ?? legacyModelProvider(resolvedModel.model)) === 'claude',
     authMode: readAgentAuthMode(name),
     hasExplicitConfigDir: readAgentClaudeConfigDir(name) !== null,
     hasClaudePlan: !!readAgentClaudePlan(name),
@@ -3218,9 +3215,10 @@ export async function startAgentProcess(name: string, opts: StartOpts = {}): Pro
     // (weekly-refreshed); a concrete OpenRouter id (contains '/') passes through.
     // Skip this resolution entirely for custom providers -- their model ids go
     // verbatim to the custom endpoint and have no openrouter-auto semantics.
-    const model = usesLocalModel || isCustom ? rawModel : resolveOpenRouterModel(rawModel)
+    const model = isCustom || (resolvedModel.provider && resolvedModel.provider !== 'openrouter')
+      ? rawModel : resolveOpenRouterModel(rawModel)
     const authMode = readAgentAuthMode(name)
-    const isClaude = !usesLocalModel && !isCustom && model.startsWith('claude-')
+    const isClaude = !isCustom && (resolvedModel.provider ?? legacyModelProvider(model)) === 'claude'
     // 2fb86ef2 backstop: the decision above already refused a custom-provider or
     // non-Claude agent with its own token. Re-checked on the launcher's own
     // isClaude, so a drift between the two predicates refuses instead of
@@ -3258,7 +3256,7 @@ export async function startAgentProcess(name: string, opts: StartOpts = {}): Pro
       providerEnv = resolveProviderEnv(model, (id) => {
         const ertek = (getSecret(id) ?? '').trim()
         return ertek ? launchSecretRef(`${name}.${id}`, ertek) : null
-      }, customProviderDef, resolvedModel.provider).exportsStr
+      }, customProviderDef, resolvedModel.provider, readAgentRunAsUser(name) ? undefined : name).exportsStr
     } catch (err) {
       // Custom-provider vault key missing (deleted from the vault after the
       // provider was configured). Abort launch with a clear error rather than
@@ -4261,7 +4259,7 @@ export async function restartAgentProcess(
   }
   try {
     const resolved = resolveAgentModelDetailed(name)
-    const modelError = resolved.launchError ?? strataTelegramUserError(name, resolved.model)
+    const modelError = resolved.launchError ?? strataTelegramUserError(name, resolved.provider)
     if (modelError) return { ok: false, error: modelError }
     // RESTARTWAKE927: a fresh restart brings its own directive (the context
     // guard's resume prompt); a wake still owed by an earlier --continue

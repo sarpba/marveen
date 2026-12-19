@@ -5719,6 +5719,19 @@ export const RECIPIENT_LATENCY_SQL = `SELECT (delivered_at - created_at) AS late
       ORDER BY delivered_at DESC
       LIMIT ?`
 
+/** Latest queue duration backed by a recipient receipt. Stored timestamps are in seconds. */
+export function getLastAgentQueueMeasurement(toAgent: string): { ms: number; at: number } | null {
+  const row = db.prepare(`
+    SELECT (delivered_at - created_at) * 1000 AS ms, delivered_at * 1000 AS at
+    FROM agent_messages
+    WHERE to_agent = ? AND delivered_at >= created_at AND seen_at >= delivered_at
+      AND status IN ('delivered', 'done') AND requeued_at IS NULL
+    ORDER BY delivered_at DESC, id DESC
+    LIMIT 1
+  `).get(toAgent) as { ms: number; at: number } | undefined
+  return row ?? null
+}
+
 export function getRecipientQueueState(toAgent: string): RecipientQueueState {
   const now = Math.floor(Date.now() / 1000)
   const pending = db.prepare(
