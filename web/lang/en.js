@@ -1796,6 +1796,7 @@ window._i18n.en = {
   'agents.local_models.manual': 'Enter a model ID manually…',
   'agents.local_models.id': 'Local model ID',
   'agents.local_models.id_required': 'Enter the local model ID.',
+  'agents.local_models.missing_default': 'The default model ({model}) is missing from the Strata model list.',
   'agents.local_models.unavailable': 'No model list available ({providers}). You can enter the model ID manually.',
   'agents.model.no_claude_auth': 'This install has no Claude subscription login, so an agent on a Claude model cannot sign in and will not start.',
   'agents.model.no_claude_auth_router': 'This install has no Claude subscription login, so the Hostinger AI Router is selected (it uses the same router key and credit as the main agent). You can change it.',

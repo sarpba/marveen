@@ -13,6 +13,9 @@ const requestHeaders = ['accept', 'accept-encoding', 'content-type', 'content-le
 const responseHeaders = ['content-type', 'content-encoding', 'cache-control', 'retry-after', 'request-id']
 const MODEL_PATH = '/v1/messages'
 
+const queuedBodyLimit = 128 * 1024 * 1024
+let queuedBytes = 0
+
 function answer(res: ServerResponse, status: number, type: string, message: string): void {
   if (res.destroyed || res.writableEnded) return
   if (res.headersSent) { res.destroy(); return }
@@ -26,7 +29,7 @@ function isLocalRequest(req: IncomingMessage): boolean {
     && !req.headers.origin && !req.headers.forwarded && !Object.keys(req.headers).some(key => key.startsWith('x-forwarded-'))
 }
 
-async function relay(req: IncomingMessage, res: ServerResponse, target: ModelCapacityTarget, suffix: string, signal: AbortSignal) {
+async function relay(req: IncomingMessage, res: ServerResponse, target: ModelCapacityTarget, suffix: string, signal: AbortSignal, buffered: Buffer[]) {
   const upstreamUrl = new URL(target.endpoint + suffix)
   const headers: Record<string, string> = { authorization: `Bearer ${target.provider}-local` }
   for (const key of requestHeaders) {
@@ -41,7 +44,10 @@ async function relay(req: IncomingMessage, res: ServerResponse, target: ModelCap
     const response = await new Promise<IncomingMessage>((resolve, reject) => {
       upstream.once('response', resolve)
       upstream.on('error', reject)
-      req.pipe(upstream)
+      for (const chunk of buffered) upstream.write(chunk)
+      buffered.length = 0
+      if (req.readableEnded) upstream.end()
+      else req.pipe(upstream)
     })
     const status = response.statusCode ?? 502
     // The configured address is the only destination of the request.
@@ -78,16 +84,37 @@ export async function serveModelCapacityRequest(req: IncomingMessage, res: Serve
   res.once('close', responseClosed)
   req.once('aborted', cancel)
   req.once('error', cancel)
+  const buffered: Buffer[] = []
   let release: (() => void) | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
     if (path === MODEL_PATH) {
-      release = (await deps.capacity.acquire(target, controller.signal, cancel)).release
+      // Drain while waiting so backpressure cannot hide a client disconnect.
+      let bytes = 0
+      const collect = (chunk: Buffer) => {
+        if (queuedBytes + chunk.length > queuedBodyLimit) {
+          req.pause()
+          controller.abort(new ModelCapacityError('queue-full'))
+          return
+        }
+        buffered.push(chunk)
+        bytes += chunk.length
+        queuedBytes += chunk.length
+      }
+      req.on('data', collect)
+      try {
+        release = (await deps.capacity.acquire(target, controller.signal, cancel)).release
+      } finally {
+        req.pause()
+        req.off('data', collect)
+        queuedBytes -= bytes
+      }
+      controller.signal.throwIfAborted()
     }
     timer = setTimeout(() => controller.abort(new ModelCapacityError('run-timeout')),
       path === MODEL_PATH ? deps.runTimeoutMs() : 15000)
     timer.unref()
-    await relay(req, res, target, path + url.search, controller.signal)
+    await relay(req, res, target, path + url.search, controller.signal, buffered)
   } catch (error) {
     const failure = controller.signal.aborted ? controller.signal.reason : error
     if (failure instanceof ModelCapacityError) {

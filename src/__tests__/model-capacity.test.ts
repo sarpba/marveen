@@ -69,7 +69,9 @@ it('streams separate endpoints in parallel and frees capacity on cancellation, d
     const path = req.url ?? ''
     seen.push({ path, response: res, auth: req.headers.authorization, cookie: req.headers.cookie })
     res.on('close', () => closed.push(path))
-    if (path.endsWith('?fail')) {
+    if (path.endsWith('?echo')) {
+      req.pipe(res)
+    } else if (path.endsWith('?fail')) {
       res.writeHead(500).end('failure')
     } else if (path.endsWith('/v1/models')) {
       res.writeHead(200, { 'Content-Type': 'application/json' }).end('{"data":[]}')
@@ -113,13 +115,28 @@ it('streams separate endpoints in parallel and frees capacity on cancellation, d
     expect(capacity.cancel(queued.id)).toBe(true)
     expect((await waiting).status).toBe(400)
     expect(seen.some(entry => entry.path.endsWith('?waiting'))).toBe(false)
+    for (const size of [128, 256]) {
+      const client = new AbortController()
+      const large = fetch(route({ ...maya, agent: 'b' }) + '/v1/messages?large', {
+        method: 'POST', body: 'x'.repeat(size * 1024), signal: client.signal,
+      }).catch(e => e.name)
+      await vi.waitFor(() => expect(capacity.status('b', [maya]).tasks[0]?.state).toBe('queued'))
+      client.abort()
+      expect(await large).toBe('AbortError')
+      await vi.waitFor(() => expect(capacity.status('b', [maya]).tasks).toHaveLength(0))
+    }
+    const payload = '0123456789'.repeat(26000)
+    const echo = fetch(route({ ...maya, agent: 'b' }) + '/v1/messages?echo', { method: 'POST', body: payload })
+    await vi.waitFor(() => expect(capacity.status('b', [maya]).tasks[0]?.state).toBe('queued'))
     const metadata = await fetch(route(maya) + '/v1/models')
     expect(await metadata.json()).toEqual({ data: [] })
     seen[0]!.response.end('data: done\n\n')
     seen[1]!.response.end('data: done\n\n')
+    expect(await (await echo).text()).toBe(payload)
     expect(await a.text()).toContain('data: done')
     expect(await c.text()).toContain('data: done')
 
+    expect(seen.some(entry => entry.path.endsWith('?large'))).toBe(false)
     const client = new AbortController()
     const disconnected = await post(maya, '?disconnect', client)
     const next = post({ ...maya, agent: 'b' }, '?fail')
@@ -148,4 +165,17 @@ it('streams separate endpoints in parallel and frees capacity on cancellation, d
     upstream.close()
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+it('grants the older eligible worker request across different endpoints', async () => {
+  const capacity = new ModelCapacity({ agent: () => 1, endpoint: () => 1, waitMs: () => 3000 })
+  const maya = target('worker')
+  const strata = target('worker', 'http://127.0.0.1:8078', 'strata')
+  const first = await capacity.acquire(maya, signal(), noop)
+  const older = capacity.acquire(strata, signal(), noop)
+  const later = capacity.acquire(maya, signal(), noop)
+  first.release()
+  expect(capacity.status('worker', []).tasks[0]?.provider).toBe('strata')
+  ;(await older).release()
+  ;(await later).release()
 })

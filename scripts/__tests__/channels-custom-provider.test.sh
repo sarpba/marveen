@@ -118,7 +118,7 @@ fi
 printf '%s\n' '{"choice":"strata"}' > "$root/store/main-local-model.json"
 run '{"customProvider":"ghost"}' ''
 if [ "$GOT_RC" -eq 0 ] && [[ "$GOT_OUT" == *"ANTHROPIC_BASE_URL='http://localhost:8080'"* ]] \
-  && [[ "$GOT_OUT" == *"ANTHROPIC_MODEL='qwen3.8-"* ]] \
+  && [[ "$GOT_OUT" == *"ANTHROPIC_MODEL='qwen4-"* ]] \
   && [[ "$GOT_OUT" == *"MARVEEN_LOCAL_TELEGRAM_INBOX=1"* ]]; then
   pass "Strata selection uses the local endpoint, model and Telegram queue"
 else

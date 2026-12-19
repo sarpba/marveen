@@ -226,7 +226,7 @@ _owner_notice="$(node -e 'import(process.argv[1]).then((m) => { const n = m.owne
 [ -n "$_owner_notice" ] && warn "$_owner_notice"
 backend="$(node "$INSTALL_DIR/scripts/maya.mjs" --backend)" || exit 1
 if [ "$backend" = maya ]; then
-  if node "$INSTALL_DIR/scripts/maya.mjs" --check; then ok "Maya"; else fail "Maya model unavailable"; fi
+  if node "$INSTALL_DIR/scripts/maya.mjs" --check; then ok "Local model"; else fail "Local model unavailable"; fi
 else
 # Auth: mirrors claudeAuthPresent() in src/web/routes/onboarding.ts -- there are
 # five legs, and only the first two live in .env. Checking .env alone reported a

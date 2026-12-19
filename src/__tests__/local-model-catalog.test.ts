@@ -51,7 +51,7 @@ it('lists only valid ids, caches each endpoint, and refreshes without falling ba
     maya: { status: 'ok', models: [{ id: 'maya:model:vendor/same:tag', model: 'vendor/same:tag', contextTokens: null }] },
     strata: { status: 'ok', models: [
       { id: 'strata:model:vendor/same:tag', model: 'vendor/same:tag', contextTokens: null },
-      { id: 'strata:' + strataModel, model: strataModel, contextTokens: 262144 },
+      { id: 'strata:model:' + strataModel, model: strataModel, contextTokens: null },
     ] },
   })
   const selected = resolveLocalModelChoice(first.strata.models[0]!.id)!

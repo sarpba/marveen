@@ -1,4 +1,4 @@
-import { localModelShellEnv, mayaEnabled, resolveWorkerModelChoice } from '../../scripts/lib/maya.mjs'
+import { localModelShellEnv, mayaEnabled, readMainModelChoice, resolveWorkerModelChoice } from '../../scripts/lib/maya.mjs'
 import { tmuxStderr } from './tmux-stderr.js'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, rmSync, readFileSync, writeFileSync, readdirSync, lstatSync, symlinkSync, realpathSync } from 'node:fs'
@@ -868,7 +868,10 @@ function sleepMs(ms: number): Promise<void> {
 const WORKER_MODEL_REVISION = 'MARVEEN_WORKER_MODEL_REVISION'
 
 function workerOverride(ctx: WorkerCtx): string | null {
-  return ctx.modelOverride ?? WORKER_MODEL_OVERRIDE
+  const override = ctx.modelOverride ?? WORKER_MODEL_OVERRIDE
+  if (override) return override
+  const main = readMainModelChoice()
+  return main === 'install' ? null : main
 }
 
 export function workerModelRevision(backend: string, model: string, baseUrl: string): string {

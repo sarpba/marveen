@@ -1,4 +1,4 @@
-import { strataContextTokens, strataModel, strataModelChoice } from '../scripts/lib/maya.mjs'
+import { strataContextTokens, legacyStrataModel } from '../scripts/lib/maya.mjs'
 // Pure logic for the fleet-wide context guard (kanban #81).
 //
 // A Claude Code session that grows past its context window STALLS: near the
@@ -313,7 +313,7 @@ export function contextWindowForModel(model: string | null | undefined): { limit
   const known = (limit: number) => ({ limit, known: true })
   if (typeof model !== 'string') return { limit: 200_000, known: false }
   const m = model.toLowerCase()
-  if (m === strataModel || m === strataModelChoice) return known(strataContextTokens)
+  if (m === legacyStrataModel || m === 'strata:' + legacyStrataModel) return known(strataContextTokens)
   if (m.includes('[1m]')) return known(1_000_000)
   // Fable 5.2 (FABLE52SELECTOR1109, measured 2026-11-09): the model has a 1M
   // window (official models overview), but Claude Code 2.1.319, the fleet's

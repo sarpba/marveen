@@ -4,9 +4,22 @@
 
 Az ellenőrzés alapja a `docs/javitasi-es-fejlesztesi-terv.md`. A vizsgálat a natív Linuxon futó Maya, Strata, Telegram és a hozzájuk tartozó háttérmunkások működésére terjedt ki. A csak külső hitelesítést vagy más platformot érintő tesztek nem képeznek kiadási feltételt ebben az értékelésben.
 
-**Döntés** · A jelenlegi Maya-üzem működik. Az automatikus tartalékmodell bevezetése előtt a célválasztás két kockázatát, a megszakított kérések kezelését és a Strata hibás alapértelmezését érdemes rendezni.
+**Eredeti értékelés** · A jelenlegi Maya-üzem működik. Az automatikus tartalékmodell bevezetése előtt a célválasztás két kockázatát, a megszakított kérések kezelését és a Strata hibás alapértelmezését érdemes rendezni.
 
-## A terv teljesülése
+## Javítások · 2026. december 19.
+
+A nyolc eltérést négy lépésben javítottuk. Minden lépés után újraindult az éles dashboard és a csatornaszolgáltatás. A fő ágens mind a négy alkalommal visszatért a `ready` állapotba. A mentett modellválasztásokat megőriztük.
+
+| Lépés | Eredeti sorszám | Eredmény |
+|---|---|---|
+| 1 | 1, 2, 5 | Az indító elutasítja a bizonytalan, szolgáltató nélkül mentett régi Maya-nevet, ha külső célra kerülne. A munkások az explicit főmodell-választást öröklik, ha nincs saját beállításuk. A gyors munkás üresen mentett választása újraindítás után is öröklést jelent. |
+| 2 | 3, 7 | A Strata alapmodellje `qwen4-35b-a3b-ud-q4_k_xl`. A `STRATA_MODEL` felülírja, a név szerint mentett régi modell megmarad. A diagnosztika a kiválasztott helyi végpontot kérdezi. |
+| 3 | 4, 8 | A kliens által megszakított 128 és 256 KiB-os kérés eltűnt a sorból, a tesztvégpont egyik kérést sem kapta meg. A végigvitt 260 000 bájt sértetlenül megérkezett. A várakozó kérések közös pufferének határa 128 MiB, túllépéskor HTTP 429 a válasz. A végpontok között a régebbi indítható kérés kap elsőbbséget. |
+| 4 | 6, 3 | A nyitott panel 15 másodpercenként ellenőrzi a mentett és a futó modellt, váltás közben két másodpercenként. Jelzi, ha a Strata alapmodellje hiányzik a lekért modelllistából. |
+
+A célzott ellenőrzés 54 fájlban 812 sikeres tesztet adott. A panel és a HTML-kezelés külön futtatott 980 tesztje is sikerült, ebből kettő szerepel a célzott futásban is. A panel állapotváltását szimulált felületen vizsgáltuk. A TypeScript-fordítás és a JavaScript-szintaxisellenőrzés sikerült. Az éles API szerint a Strata alapmodellje szerepel a 8078-as végpont listájában, a 8080-as Maya aktív maradt, mindkét sor üres volt. Az F4 automatikus tartalékmodell továbbra is tervezett fejlesztés.
+
+## A terv teljesülése a javítások előtt
 
 | Terület | Eredmény | Bizonyíték és fennmaradó feladat |
 |---|---|---|

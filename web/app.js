@@ -5707,7 +5707,7 @@ async function loadMainLocalModelMenu(refresh = false) {
     }
     if (previous && !Array.from(select.options).some(option => option.value === previous.value)) select.append(previous)
     select.value = previous?.value ?? data.choice
-    renderLocalModelCatalogStatus(select, data.localModels)
+    renderLocalModelCatalogStatus(select, data.localModels, data.strataModel ?? data.strata)
     updateLocalModelIdRow(select)
     if (!refresh) {
       select.disabled = false
@@ -6034,11 +6034,16 @@ function localModelOptions(provider, catalog, defaultOption, defaultChoice = def
   return options
 }
 
-function renderLocalModelCatalogStatus(select, catalog) {
+function renderLocalModelCatalogStatus(select, catalog, strata) {
   const status = document.getElementById(select.id + 'CatalogStatus')
   if (!status || !catalog) return
   const missing = ['maya', 'strata'].filter(provider => catalog[provider]?.status !== 'ok').map(localModelLabel)
-  status.textContent = missing.length ? t('agents.local_models.unavailable', { providers: missing.join(', ') }) : ''
+  const warnings = []
+  if (missing.length) warnings.push(t('agents.local_models.unavailable', { providers: missing.join(', ') }))
+  if (strata?.model && catalog.strata?.status === 'ok' && !catalog.strata.models.some(item => item.model === strata.model)) {
+    warnings.push(t('agents.local_models.missing_default', { model: strata.model }))
+  }
+  status.textContent = warnings.join(' ')
 }
 
 function updateLocalModelIdRow(select) {
@@ -6066,7 +6071,7 @@ function readModelPickerChoice(select, fallbackProvider) {
 
 function renderLocalModelGroups(select, data) {
   for (const provider of ['maya', 'strata']) {
-    const group = select.querySelector(`.${provider}-models`)
+    const group = select.querySelector(provider === 'maya' ? '.maya-models' : '.strata-models')
     const standard = provider === 'maya' ? data.mayaChoice : data.strataModel
     if (!group || !standard) continue
     const option = new Option(t('agents.local_models.default', { model: standard.model }), standard.id)
@@ -6078,7 +6083,7 @@ function renderLocalModelGroups(select, data) {
     group.hidden = false
     if (previous) select.value = previous.value
   }
-  renderLocalModelCatalogStatus(select, data.localModels)
+  renderLocalModelCatalogStatus(select, data.localModels, data.strataModel ?? data.strata)
 }
 
 for (const button of document.querySelectorAll('[data-refresh-local-models]')) {
@@ -6966,10 +6971,10 @@ function refreshModelSwitchState(name, announce = false) {
   renderModelPerformance(null)
   const deadline = Date.now() + 135000
   let awaitingAnnouncement = announce
-  const check = async (verify = true) => {
+  const check = async () => {
     if (!current()) return
     try {
-      const res = await fetch(`/api/agents/${encodeURIComponent(name)}/model-switch?performance=${verify ? '1' : 'poll'}`, { cache: 'no-store' })
+      const res = await fetch(`/api/agents/${encodeURIComponent(name)}/model-switch?performance=1`, { cache: 'no-store' })
       if (!res.ok) throw new Error()
       const body = await res.json()
       const reading = body?.performance ? body : null
@@ -6980,11 +6985,7 @@ function refreshModelSwitchState(name, announce = false) {
         panel.hidden = true
         if (awaitingAnnouncement) showToast(t('agents.model_switch.unverified'), 'warn')
         awaitingAnnouncement = false
-        if (reading) modelSwitchTimer = setTimeout(() => check(false), 15000)
-        return
-      }
-      if (!verify && state.phase !== 'checking') {
-        modelSwitchTimer = setTimeout(() => check(false), 15000)
+        if (reading) modelSwitchTimer = setTimeout(check, 15000)
         return
       }
       panel.dataset.agent = name
@@ -7004,7 +7005,7 @@ function refreshModelSwitchState(name, announce = false) {
       } else {
         if (awaitingAnnouncement) showToast(message, phase === 'ready' ? 'success' : 'warn')
         awaitingAnnouncement = false
-        modelSwitchTimer = setTimeout(() => check(false), 15000)
+        modelSwitchTimer = setTimeout(check, 15000)
       }
     } catch {
       if (!current()) return
@@ -7013,7 +7014,7 @@ function refreshModelSwitchState(name, announce = false) {
       else {
         if (awaitingAnnouncement) showToast(t('agents.model_switch.unverified'), 'warn')
         awaitingAnnouncement = false
-        modelSwitchTimer = setTimeout(() => check(false), 15000)
+        modelSwitchTimer = setTimeout(check, 15000)
       }
     }
   }
@@ -21659,7 +21660,7 @@ function buildSettingRow(def) {
       if (def.key === 'MARVEEN_WORKER_MODEL_FAST') {
         o.textContent = opt === '' ? t('settings.worker_model.inherit')
           : opt === 'maya:default' ? 'Maya'
-          : opt.startsWith('strata:') ? 'Strata'
+          : opt.startsWith('strata:') ? 'Strata · ' + opt.replace(/^strata:(?:model:)?/, '')
           : opt
       } else {
         o.textContent = opt

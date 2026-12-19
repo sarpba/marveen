@@ -79,7 +79,7 @@ vi.mock('node:child_process', async (importOriginal) => {
     }
     if (args[0] === 'show-environment' && args[3] === 'MARVEEN_WORKER_MODEL_REVISION') {
       const revision = mayaEnabled
-        ? workerModelRevision('maya', mayaModel, mayaBaseUrl)
+        ? workerModelRevision('maya', mayaModel, mayaBaseUrl + (process.platform === 'linux' ? '#capacity' : ''))
         : workerModelRevision('anthropic', DEFAULT_AGENT_MODEL, '')
       return 'MARVEEN_WORKER_MODEL_REVISION=' + revision
     }

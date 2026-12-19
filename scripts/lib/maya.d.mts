@@ -1,3 +1,4 @@
+export const legacyStrataModel: string
 export const mayaEnabled: boolean
 export const mayaModel: string
 export const mayaModelChoice: string

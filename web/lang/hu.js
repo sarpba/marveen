@@ -670,6 +670,7 @@ window._i18n.hu = {
   'agents.local_models.manual': 'Modellazonosító kézi megadása…',
   'agents.local_models.id': 'Helyi modell azonosítója',
   'agents.local_models.id_required': 'Add meg a helyi modell azonosítóját.',
+  'agents.local_models.missing_default': 'A Strata modelllistáján nem szerepel az alapértelmezett modell ({model}).',
   'agents.local_models.unavailable': 'Nincs elérhető modelllista ({providers}). A modellazonosító kézzel is megadható.',
   'agents.model.no_claude_auth': 'Ezen a telepítésen nincs Claude-előfizetéses bejelentkezés, ezért egy Claude-modellen futó ügynök nem tud belépni, és nem indul el.',
   'agents.model.no_claude_auth_router': 'Ezen a telepítésen nincs Claude-előfizetéses bejelentkezés, ezért a Hostinger AI Router van kiválasztva. Ugyanazt a router-kulcsot és kreditet használja, mint a fő ügynök. Átállíthatod.',

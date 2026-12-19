@@ -160,7 +160,8 @@ export const DEFAULT_AGENT_MODEL_IS_DISTRIBUTION = !mayaEnabled && !cfg('DEFAULT
 // as the slow worker, so nothing changes until it is set. A separate key because the
 // fast session only gets short conversational jobs (under 300 characters, no
 // analysis keyword -- classifyPriority), for which the strongest model is overkill.
-export const WORKER_MODEL_FAST = cfg('MARVEEN_WORKER_MODEL_FAST') || ''
+// An explicit empty override means inherit, even with a previous .env value.
+export const WORKER_MODEL_FAST = overrides.MARVEEN_WORKER_MODEL_FAST === '' ? '' : cfg('MARVEEN_WORKER_MODEL_FAST') || ''
 
 export const TELEGRAM_BOT_TOKEN = env['TELEGRAM_BOT_TOKEN'] ?? ''
 export const ALLOWED_CHAT_ID = env['ALLOWED_CHAT_ID'] ?? ''

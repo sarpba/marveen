@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import { resolveLocalModelChoice, strataModel, type LocalModelSelection } from '../../scripts/lib/maya.mjs'
+import { resolveLocalModelChoice, legacyStrataModel, type LocalModelSelection } from '../../scripts/lib/maya.mjs'
 import { isValidModelId } from '../model-id.js'
 import { agentDir, readJsonObjectForWrite } from './agent-config.js'
 import { loadCustomProvider } from './custom-providers.js'
@@ -36,7 +36,7 @@ export function previewAgentModelConfig(config: Record<string, unknown>): ModelM
     return proposal(selection)
   }
   if (config.modelProvider === 'strata') {
-    if (model === strataModel || config.modelMode === 'fixed') return { status: 'preserved', model }
+    if (model === legacyStrataModel || config.modelMode === 'fixed') return { status: 'preserved', model }
     return { status: 'choose', model }
   }
   if (config.modelProvider === 'claude') return { status: model.startsWith('claude-') ? 'preserved' : 'choose', model }

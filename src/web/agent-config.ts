@@ -1,4 +1,4 @@
-import { isKnownMayaModel, localModelFor, mayaEnabled, mayaFixedModelPrefix, mayaModel, mayaModelChoice, resolveLocalModelChoice, strataModel } from '../../scripts/lib/maya.mjs'
+import { isKnownMayaModel, localModelFor, mayaEnabled, mayaFixedModelPrefix, mayaModel, mayaModelChoice, resolveLocalModelChoice, legacyStrataModel } from '../../scripts/lib/maya.mjs'
 import { explicitModelChoice, legacyModelProvider, type BuiltInModelProvider } from './model-provider.js'
 import { validateAgentEngine, resolveAgentEngine, resolveCodexConfigDir, resolveCodexIdentity, resolveCodexSandbox, type AgentEngineConfig, type CodexSandboxProfile } from './agent-engine.js'
 import { readFileSync, existsSync, readdirSync, statSync, lstatSync, realpathSync } from 'node:fs'
@@ -201,7 +201,7 @@ export function resolveSavedAgentModel(name: string, config: Record<string, unkn
   }
   if (config.modelProvider === 'maya' || config.modelProvider === 'strata') {
     const local = resolveLocalModelChoice(config.model, { provider: config.modelProvider, mode: config.modelMode })
-    if (local && (local.provider === 'maya' || config.modelMode === 'fixed' || local.model === strataModel)) {
+    if (local && (local.provider === 'maya' || config.modelMode === 'fixed' || local.model === legacyStrataModel)) {
       return { ...resolved, model: local.model, provider: local.provider, choice: local.choice }
     }
     return { ...resolved, launchError: `Agent "${name}": invalid ${config.modelProvider} model. Select a model in the agent settings.` }
@@ -222,6 +222,12 @@ export function resolveSavedAgentModel(name: string, config: Record<string, unkn
   }
   // Existing Claude profiles follow the install default until the operator saves a provider choice.
   const model = localModelFor(resolved.model)
+  // Unqualified names can outlive a custom MAYA_MODEL. Never infer a cloud
+  // destination for such a saved ID. Explicit provider selections returned above.
+  if (resolved.source === 'explicit_model' && !(mayaEnabled && model === mayaModel)
+      && ['deepseek', 'minimax', 'openrouter'].includes(legacyModelProvider(model))) {
+    return { ...resolved, launchError: `Agent "${name}": ambiguous legacy model. Select the provider in the agent settings.` }
+  }
   return mayaEnabled && model === mayaModel
     ? { ...resolved, model, provider: 'maya', choice: mayaModelChoice }
     : { ...resolved, model }

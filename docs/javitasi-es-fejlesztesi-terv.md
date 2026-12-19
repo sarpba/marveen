@@ -4,6 +4,8 @@
 
 Az első kiadás célja, hogy egy helyi ágens modellváltáskor is csak a kiválasztott szolgáltatóhoz forduljon, és a Telegramon elfogadott válaszok a megfelelő ágenshez és témába érkezzenek. Az automatikus modellváltást csak ezek ellenőrzése után érdemes bevezetni.
 
+A december 18-i ellenőrzés és a december 19-i javítások részleteit a [helyi modellek hibalistája](helyi-modell-hibalista.md) tartalmazza.
+
 ## Ütemezés
 
 | Sorrend | Feladat | Előfeltétel | Becsült fejlesztői nap |
@@ -64,7 +66,7 @@ A javítások becslése **7–12**, a fejlesztéseké **8–15 fejlesztői nap**
 
 - [x] **Varázsló állapotlekérdezése.** Az állapotlekérdezés és az indítás ugyanazzal a feltétellel dönti el, hogy van-e beállított modell. Maya és Strata mellett futó ágenssel, beállított csatornával és kész párosítással a `needsOnboarding` értéke `false`.
 - [x] **Háttérmunkások.** A gyors munkás választhat Mayát vagy Stratát, illetve örökölheti a lassú munkás beállítását. Maya módban a választó és az API helyi modelleket kínál. A dashboard újraindítása után a módosított munkás szabad munkamenetben vált modellt. A két helyi végpont használatát elkülönített indítási teszt fedi le.
-- [ ] **Tesztek.** Az [Anthropic-hitelesítési tesztek](../src/__tests__/onboarding-auth-probe-async.test.ts) rögzítsék a backendet a modul betöltése előtt. A helyi módokat saját tesztek fedjék le, beleértve a sikeres beállítás utáni oldalfrissítést.
+- [x] **Tesztek.** A [hitelesítési tesztek](../src/__tests__/onboarding-auth-probe-async.test.ts) a modul betöltése előtt rögzítik a backendet. A helyi módokat külön tesztek fedik le. A sikeres párosítás utáni oldalfrissítést mindkét helyi modellel böngészőben is ellenőriztük.
 
 [Varázsló](../src/web/routes/onboarding.ts) · [Beállítások](../src/config-registry.ts) · [Háttérmunkások](../src/web/agent-worker.ts)
 

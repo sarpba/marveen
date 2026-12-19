@@ -10,7 +10,7 @@ const fixture = vi.hoisted(() => {
   vi.stubEnv('MAYA_BASE_URL', 'http://127.0.0.1:18079')
   vi.stubEnv('STRATA_BASE_URL', 'http://127.0.0.1:18080')
   vi.stubEnv('MARVEEN_WORKER_MODEL', 'maya:default')
-  vi.stubEnv('MARVEEN_WORKER_MODEL_FAST', 'strata:qwen3.8-flash-next-huihui-v2-abliterated-ud-q4_k_xl')
+  vi.stubEnv('MARVEEN_WORKER_MODEL_FAST', 'strata:model:qwen4-35b-a3b-ud-q4_k_xl')
   vi.stubEnv('MARVEEN_WORKER_DIR', join(dir, 'slow'))
   vi.stubEnv('MARVEEN_WORKER_DIR_FAST', join(dir, 'fast'))
   vi.stubEnv('MARVEEN_WORKER_SESSION', 'fixture-slow')

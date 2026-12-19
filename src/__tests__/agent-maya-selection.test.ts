@@ -103,3 +103,10 @@ describe('Maya selection across dashboard restarts', () => {
     expect(await local.restartAgentProcess('local-agent')).toEqual({ ok: false, error })
   })
 })
+
+it.each(['maya','anthropic'] as const)('blocks legacy external inference after changing Maya in %s mode', async backend => {
+  const local = await loadBackend(backend, 'deepseek-new')
+  const legacy = { model: 'deepseek-former-local' }
+  expect(local.resolveSavedAgentModel('review', legacy).launchError).toContain('review')
+  expect(local.resolveSavedAgentModel('review', { ...legacy, modelProvider: 'deepseek' }).provider).toBe('deepseek')
+})

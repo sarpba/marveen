@@ -11,6 +11,7 @@ type Lease = { release: () => void }
 type Job = {
   id: string
   target: ModelCapacityTarget
+  order: number
   queuedAt: number
   cancelRunning: () => void
 }
@@ -19,6 +20,7 @@ type Lane = { active: number; sequence: number; lastGrant: Map<string, number>; 
 type Limits = { endpoint: (target: ModelCapacityTarget) => number; agent: () => number; waitMs: () => number }
 
 export class ModelCapacity {
+  private order = 0
   private readonly lanes = new Map<string, Lane>()
   private readonly waiting = new Map<string, Waiting>()
   private readonly running = new Map<string, Job>()
@@ -43,7 +45,7 @@ export class ModelCapacity {
       const timer = setTimeout(() => this.cancelWaiting(id, 'queue-timeout'), this.limits.waitMs())
       timer.unref()
       const clean = () => { clearTimeout(timer); signal.removeEventListener('abort', abort) }
-      const job = { id, target, queuedAt: Date.now(), admit, reject, clean, cancelRunning }
+      const job = { id, target, order: ++this.order, queuedAt: Date.now(), admit, reject, clean, cancelRunning }
       this.waiting.set(id, job)
       const jobs = lane.byAgent.get(target.agent) ?? []
       jobs.push(job)
@@ -76,44 +78,52 @@ export class ModelCapacity {
   }
 
   pump(): void {
-    for (const [endpoint, lane] of this.lanes) {
-      while (lane.byAgent.size) {
+    for (;;) {
+      let chosen: { agent: string; lane: Lane; jobs: Waiting[] } | undefined
+      const agentLimit = this.limits.agent()
+      for (const [endpoint, lane] of this.lanes) {
+        if (!lane.byAgent.size) {
+          if (!lane.active) this.lanes.delete(endpoint)
+          continue
+        }
         // The least recently served agent gets the next turn. FIFO breaks ties
         // between new agents, and each agent keeps its own FIFO of requests.
-        const agentLimit = this.limits.agent()
         const next = [...lane.byAgent]
           .filter(([agent]) => (this.activeByAgent.get(agent) ?? 0) < agentLimit)
           .sort(([a], [b]) => (lane.lastGrant.get(a) ?? 0) - (lane.lastGrant.get(b) ?? 0))[0]
-        if (!next) break
+        if (!next) continue
         const [agent, jobs] = next
         const activeLimits = [...this.running.values()]
           .filter(job => job.target.endpoint === endpoint)
           .map(job => this.limits.endpoint(job.target))
-        if (lane.active >= Math.min(this.limits.endpoint(jobs[0]!.target), ...activeLimits)) break
-        const job = jobs.shift()!
-        if (!jobs.length) lane.byAgent.delete(agent)
-        lane.lastGrant.delete(agent)
-        lane.lastGrant.set(agent, ++lane.sequence)
-        if (lane.lastGrant.size > 1024) lane.lastGrant.delete(lane.lastGrant.keys().next().value!)
-        lane.active++
-        this.activeByAgent.set(agent, (this.activeByAgent.get(agent) ?? 0) + 1)
-        this.waiting.delete(job.id)
-        job.clean()
-        this.running.set(job.id, job)
-        const at = Date.now()
-        this.lastStarts.delete(agent)
-        this.lastStarts.set(agent, { at, ms: Math.max(0, at - job.queuedAt) })
-        if (this.lastStarts.size > 1024) this.lastStarts.delete(this.lastStarts.keys().next().value!)
-        job.admit({ release: () => {
-          if (!this.running.delete(job.id)) return
-          const active = (this.activeByAgent.get(agent) ?? 1) - 1
-          if (active) this.activeByAgent.set(agent, active)
-          else this.activeByAgent.delete(agent)
-          lane.active--
-          this.pump()
-        } })
+        if (lane.active >= Math.min(this.limits.endpoint(jobs[0]!.target), ...activeLimits)) continue
+        // A shared agent slot goes to the oldest eligible lane head.
+        if (!chosen || jobs[0]!.order < chosen.jobs[0]!.order) chosen = { agent, lane, jobs }
       }
-      if (!lane.active && !lane.byAgent.size) this.lanes.delete(endpoint)
+      if (!chosen) return
+      const { agent, lane, jobs } = chosen
+      const job = jobs.shift()!
+      if (!jobs.length) lane.byAgent.delete(agent)
+      lane.lastGrant.delete(agent)
+      lane.lastGrant.set(agent, ++lane.sequence)
+      if (lane.lastGrant.size > 1024) lane.lastGrant.delete(lane.lastGrant.keys().next().value!)
+      lane.active++
+      this.activeByAgent.set(agent, (this.activeByAgent.get(agent) ?? 0) + 1)
+      this.waiting.delete(job.id)
+      job.clean()
+      this.running.set(job.id, job)
+      const at = Date.now()
+      this.lastStarts.delete(agent)
+      this.lastStarts.set(agent, { at, ms: Math.max(0, at - job.queuedAt) })
+      if (this.lastStarts.size > 1024) this.lastStarts.delete(this.lastStarts.keys().next().value!)
+      job.admit({ release: () => {
+        if (!this.running.delete(job.id)) return
+        const active = (this.activeByAgent.get(agent) ?? 1) - 1
+        if (active) this.activeByAgent.set(agent, active)
+        else this.activeByAgent.delete(agent)
+        lane.active--
+        this.pump()
+      } })
     }
   }
 

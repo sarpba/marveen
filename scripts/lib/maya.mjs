@@ -26,9 +26,11 @@ export function localModelFor(model) {
   return mayaEnabled && (model.startsWith('claude-') || isKnownMayaModel(model)) ? mayaModel : model
 }
 // The CLI needs an auth marker even for a local server that accepts anonymous requests.
-export const strataModel = 'qwen3.8-flash-next-huihui-v2-abliterated-ud-q4_k_xl'
+export const legacyStrataModel = 'qwen3.8-flash-next-huihui-v2-abliterated-ud-q4_k_xl'
+export const strataModel = process.env.STRATA_MODEL || settings.STRATA_MODEL || 'qwen4-35b-a3b-ud-q4_k_xl'
+if (!isValidModelId(strataModel)) throw new Error('Invalid STRATA_MODEL')
 // The selector must distinguish Strata from another endpoint serving the same model ID.
-export const strataModelChoice = 'strata:' + strataModel
+export const strataModelChoice = strataModel === legacyStrataModel ? 'strata:' + strataModel : 'strata:model:' + strataModel
 export const strataFixedModelPrefix = 'strata:model:'
 export const strataContextTokens = 262144
 
@@ -81,9 +83,9 @@ export function resolveLocalModelChoice(value, { provider, mode, baseUrl } = {})
     if (value === mayaModelChoice) {
       provider = 'maya'
       mode = 'inherit'
-    } else if (value === strataModelChoice) {
+    } else if (value === 'strata:' + legacyStrataModel) {
       provider = 'strata'
-      model = strataModel
+      model = legacyStrataModel
     } else if (value.startsWith(mayaFixedModelPrefix)) {
       provider = 'maya'
       model = value.slice(mayaFixedModelPrefix.length)
@@ -100,9 +102,9 @@ export function resolveLocalModelChoice(value, { provider, mode, baseUrl } = {})
       mode: inherits ? 'inherit' : 'fixed', choice: inherits ? mayaModelChoice : mayaFixedModelPrefix + model }
   }
   if (provider === 'strata') {
-    const standard = model === strataModel
+    const standard = model === legacyStrataModel
     return { provider, model, baseUrl: baseUrl ?? localModelBaseUrl(provider), contextTokens: standard ? strataContextTokens : null,
-      mode: 'fixed', choice: standard ? strataModelChoice : strataFixedModelPrefix + model }
+      mode: 'fixed', choice: standard ? 'strata:' + legacyStrataModel : strataFixedModelPrefix + model }
   }
   return null
 }
@@ -117,7 +119,11 @@ export function resolveMainModelChoice(choice, hasCustomProvider = false) {
 }
 
 export function resolveWorkerModelChoice(override, useMaya = mayaEnabled) {
-  const explicit = resolveLocalModelChoice(override) ??
+  if (!override) {
+    const main = readMainModelChoice()
+    if (main !== 'install') return { ...resolveMainModelChoice(main), ignored: false }
+  }
+  const explicit = (override === 'strata' ? resolveMainModelChoice(override) : resolveLocalModelChoice(override)) ??
     (isKnownMayaModel(override) ? resolveLocalModelChoice(mayaModelChoice) : null)
   const selection = explicit ?? (useMaya ? resolveLocalModelChoice(mayaModelChoice) : null)
   return selection ? { ...selection, ignored: !!override && !explicit } : null
@@ -137,7 +143,7 @@ function localModelEnv(baseUrl, model, authToken) {
 }
 
 const clear = [
-  'ANTHROPIC_API_KEY', 'ANTHROPIC_CUSTOM_HEADERS', 'CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR',
+  'CLAUDE_CODE_MAX_CONTEXT_TOKENS', 'ANTHROPIC_API_KEY', 'ANTHROPIC_CUSTOM_HEADERS', 'CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR',
   'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR',
   'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY',
 ]

@@ -1207,7 +1207,7 @@ export async function tryHandleAgents(ctx: RouteContext, webDir: string): Promis
       claudeSupport,
       mayaModel: mayaEnabled ? mayaModel : null,
       mayaChoice: { id: mayaModelChoice, model: mayaModel, baseUrl: localModelBaseUrl('maya') },
-      strataModel: { id: strataModelChoice, model: strataModel, label: 'Strata · Qwen 3.8', baseUrl: localModelBaseUrl('strata') },
+      strataModel: { id: strataModelChoice, model: strataModel, label: 'Strata · ' + strataModel, baseUrl: localModelBaseUrl('strata') },
       localModels,
       claude: mayaEnabled ? [] : [
         { id: 'claude-fable-5-2', label: 'Fable 5.2 (legújabb Fable)', minCli: CLAUDE_MODEL_MIN_CLI['claude-fable-5-2'].minCli },
